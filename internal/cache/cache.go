@@ -1459,6 +1459,7 @@ func (c *Cache) Load(entries []CacheEntryJSON) (restored int) {
 
 		// Use setInternal to add without triggering callbacks
 		s := c.shardOf(e.Key)
+		c.insertMu.Lock()
 		s.mu.Lock()
 		c.setInternal(s, e.Key, msg, remainingTTL, false)
 		// Restoring must not restart the MinTTL window or extend the saved
@@ -1474,6 +1475,8 @@ func (c *Cache) Load(entries []CacheEntryJSON) (restored int) {
 			}
 		}
 		s.mu.Unlock()
+		c.trimToCapacity(s)
+		c.insertMu.Unlock()
 		restored++
 	}
 
