@@ -315,8 +315,8 @@ func (s *Synthesizer) SynthesizeResponse(originalQuestion *protocol.Question, aR
 		},
 		Questions:   make([]*protocol.Question, 0, 1),
 		Answers:     make([]*protocol.ResourceRecord, 0, len(aResponse.Answers)),
-		Authorities: make([]*protocol.ResourceRecord, 0),
-		Additionals: make([]*protocol.ResourceRecord, 0),
+		Authorities: copyRRSection(aResponse.Authorities),
+		Additionals: copyRRSection(aResponse.Additionals),
 	}
 
 	// Set the question section with AAAA type.
@@ -326,9 +326,35 @@ func (s *Synthesizer) SynthesizeResponse(originalQuestion *protocol.Question, aR
 		QClass: originalQuestion.QClass,
 	})
 	msg.Header.QDCount = 1
+	msg.Header.NSCount = uint16(len(msg.Authorities))
+	msg.Header.ARCount = uint16(len(msg.Additionals))
+
+	// Only the queried name and names reached through its CNAME chain may
+	// provide the A RRset used for synthesis. Forwarding transports bind the
+	// response ID and question, but an upstream can still put unrelated A
+	// records in the Answer section; turning those into client-visible AAAAs
+	// would promote off-chain data into the requested answer.
+	chainNames := map[string]bool{canonicalDNSName(originalQuestion.Name): true}
+	for changed := true; changed; {
+		changed = false
+		for _, rr := range aResponse.Answers {
+			if rr == nil || rr.Name == nil || rr.Type != protocol.TypeCNAME || !chainNames[canonicalDNSName(rr.Name)] {
+				continue
+			}
+			cname, ok := rr.Data.(*protocol.RDataCNAME)
+			if !ok || cname == nil || cname.CName == nil {
+				continue
+			}
+			target := canonicalDNSName(cname.CName)
+			if !chainNames[target] {
+				chainNames[target] = true
+				changed = true
+			}
+		}
+	}
 
 	// Synthesize AAAA records from A records, preserving the CNAME/DNAME
-	// chain. RFC 6147 §5.3.1: when the A response was reached through a
+	// chain. RFC 6147 §5.1.5: when the A response was reached through a
 	// CNAME (or DNAME) chain, the chain MUST appear in the synthesized
 	// answer — without it the synthesized AAAAs are owned by the canonical
 	// name and strict stub resolvers cannot link them to the queried name.
@@ -336,11 +362,19 @@ func (s *Synthesizer) SynthesizeResponse(originalQuestion *protocol.Question, aR
 		if rr == nil || rr.Name == nil {
 			continue
 		}
-		if rr.Type == protocol.TypeCNAME || rr.Type == protocol.TypeDNAME {
+		owner := canonicalDNSName(rr.Name)
+		if rr.Type == protocol.TypeCNAME && chainNames[owner] {
+			msg.Answers = append(msg.Answers, rr.Copy())
+			continue
+		}
+		if rr.Type == protocol.TypeDNAME && dnameAppliesToChain(rr.Name, chainNames) {
 			msg.Answers = append(msg.Answers, rr.Copy())
 			continue
 		}
 		if rr.Type != protocol.TypeA {
+			continue
+		}
+		if !chainNames[owner] {
 			continue
 		}
 		aData, ok := rr.Data.(*protocol.RDataA)
@@ -375,6 +409,39 @@ func (s *Synthesizer) SynthesizeResponse(originalQuestion *protocol.Question, aR
 
 	msg.Header.ANCount = uint16(len(msg.Answers))
 	return msg
+}
+
+func canonicalDNSName(name *protocol.Name) string {
+	if name == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(name.String(), "."))
+}
+
+func dnameAppliesToChain(owner *protocol.Name, chainNames map[string]bool) bool {
+	ownerName := canonicalDNSName(owner)
+	if ownerName == "" {
+		return false
+	}
+	for name := range chainNames {
+		if name != ownerName && strings.HasSuffix(name, "."+ownerName) {
+			return true
+		}
+	}
+	return false
+}
+
+func copyRRSection(records []*protocol.ResourceRecord) []*protocol.ResourceRecord {
+	if len(records) == 0 {
+		return nil
+	}
+	copied := make([]*protocol.ResourceRecord, 0, len(records))
+	for _, rr := range records {
+		if rr != nil {
+			copied = append(copied, rr.Copy())
+		}
+	}
+	return copied
 }
 
 // AddExcludeNet adds a CIDR network to the exclusion list. AAAA responses with
