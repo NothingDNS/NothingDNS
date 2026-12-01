@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.22.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && node scripts/verify-css-tokens.mjs",
@@ -41,16 +44,17 @@
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-hook-form": "^7.79.0",
-    "react-router": "^8.3.0",
+    "react-router": "^8.5.3",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.1",
     "zod": "^4.6.7",
     "zustand": "^5.0.14"
   },
-  "overridesComment": "eslint-plugin-jsx-a11y@6.10.2 caps its eslint peer at ^9 (upstream: jsx-eslint/eslint-plugin-jsx-a11y#1075 tracks v10 support). The plugin itself runs correctly on eslint 10, so this override aligns the peer with the installed eslint and lets `npm ci` resolve without --legacy-peer-deps. Remove once a release declares ^10.",
+  "overridesComment": "eslint-plugin-jsx-a11y@6.10.2 caps its eslint peer at ^9 (upstream: jsx-eslint/eslint-plugin-jsx-a11y#1075 tracks v10 support). The plugin itself runs correctly on eslint 10, so this override aligns the peer with the installed eslint and lets `npm ci` resolve without --legacy-peer-deps. cross-spawn is held on the patched 7.x line required by ESLint (GHSA-ghv9-86vm-4v8m). Remove each override when its upstream constraint is fixed.",
   "overrides": {
     "@babel/core": "7.29.7",
+    "cross-spawn": "^7.1.2",
     "nanoid": "^3.3.17",
     "minimatch": "^11.0.1"
   },

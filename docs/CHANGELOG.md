@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AttributeValueLengthLimit` bypass through runs of U+FFFD replacement runes
   in the tracing SDK. `govulncheck ./...` reports no called vulnerabilities
   for this release candidate.
+- **Dashboard dependencies were updated**: React Router 8.5.3 fixes three
+  route-manifest/deserialization/HTML-escaping advisories, and cross-spawn
+  7.1.2 fixes Windows batch-file command injection. The dashboard build now
+  requires Node.js 22.22 or newer, matching React Router's supported runtime.
 - **Built with Go 1.27.4**: fixes GO-2026-6859, a crash of HTTP/1 servers through a header race in `net/http`'s `MaxBytesReader`, which the API, dashboard, DoH and ODoH endpoints use. The release image builds from `golang:1.27.4-alpine`.
 
 ### Changed
