@@ -56,7 +56,7 @@
     "@babel/core": "7.29.7",
     "cross-spawn": "^7.1.2",
     "nanoid": "^3.3.17",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.8"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
