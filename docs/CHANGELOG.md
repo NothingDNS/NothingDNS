@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0-rc.1] — 2026-12-01
+
 ### Security
 
+- **OpenTelemetry was updated to 1.47.0**: fixes GO-2026-6974, an
+  `AttributeValueLengthLimit` bypass through runs of U+FFFD replacement runes
+  in the tracing SDK. `govulncheck ./...` reports no called vulnerabilities
+  for this release candidate.
 - **Built with Go 1.27.4**: fixes GO-2026-6859, a crash of HTTP/1 servers through a header race in `net/http`'s `MaxBytesReader`, which the API, dashboard, DoH and ODoH endpoints use. The release image builds from `golang:1.27.4-alpine`.
 
 ### Changed
@@ -36,6 +42,7 @@ Run `nothingdns -validate-config` before upgrading: some configurations and inpu
 - **RPZ rules written as `name CNAME .` (no TTL, no class) were skipped**: the RPZ file reader required four fields, so a record with the optional TTL and class left out — common in hand-written and published policy zones — was logged as malformed and never blocked anything. TTL and class are optional again (RFC 1035 §5.1).
 - **RPZ files with absolute owner names never matched a QNAME**: a policy zone written in full (`bad.example.com.rpz.example.com. CNAME .`, as an AXFR dump or `named-compilezone` writes it) produced a rule for `bad.example.com.rpz.example.com` instead of `bad.example.com`. Absolute QNAME owners below the zone's SOA owner (or the `$ORIGIN` of an `@` SOA) are now read relative to it. IP and NSDNAME triggers were not affected.
 - **RPZ files in `named-compilezone` layout lost rules**: an indented record (no owner, so the previous owner's, RFC 1035 §5.1) was read as a rule for the name `IN`, and relative owners after a `$ORIGIN` below the policy zone (`$ORIGIN example.net.rpz.example.com.` then `bad CNAME .`, or `$ORIGIN rpz-ip.…` then `32.1.2.0.192 CNAME .`) became triggers for the bare label. Both are now read as the zone file means them.
+- **Relative names in RPZ record data discarded `$ORIGIN`**: a policy-zone redirect such as `bad CNAME sink` pointed at `sink.` instead of `sink.<origin>.`, and relative domain-name fields in Local Data such as PTR, MX, SRV, NAPTR and IPSECKEY were likewise served in the root zone. Master-file names in both fixed and conditional RDATA fields now follow the active origin (RFC 1035 §5.1); absolute names and RPZ control CNAMEs are unchanged.
 - **Online-signed negative answers carried NSEC/NSEC3 records with the zone's `$TTL`**: RFC 9077 requires the lesser of the SOA MINIMUM and the SOA TTL. A resolver doing aggressive NSEC caching (RFC 8198) therefore kept denying a newly added name for `$TTL` (often a day) instead of the negative TTL. Denial records of NXDOMAIN, NODATA, insecure-delegation and wildcard answers now use the negative TTL, as `dnsctl`/offline signing already did.
 - **A presigned NSEC3 zone's referral to an unsigned child carried no proof that the child has no DS**: the proof was rebuilt as an NSEC chain, which the zone's stored signatures do not cover, so it was dropped (RFC 4035 §3.1.4.1). Referrals from presigned zones now carry the zone's own stored NSEC/NSEC3 record and its RRSIG, as the DS answer for the cut already did.
 - **Presigned NSEC3 zones signed with opt-out sometimes answered with a Bogus proof**: which names the proof chain held depended on which stored NSEC3 record happened to be read first (`dnsctl dnssec sign-zone` flags only the unsigned delegation's record). One bad pick stayed in use until the zone changed, and validators got SERVFAIL for the unsigned delegations. The chain is now exactly the zone's stored NSEC3 records.
