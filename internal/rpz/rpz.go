@@ -417,6 +417,100 @@ var rpzLocalDataExcluded = map[string]bool{
 	"NSEC3PARAM": true, "DS": true, "CDS": true, "CDNSKEY": true,
 }
 
+// rpzRDataNameFields lists the fixed domain-name fields of Local Data types
+// accepted by protocol.ParseRDataText. CNAME is handled after parseAction so
+// the RPZ control targets (rpz-drop, rpz-passthru, …) remain control actions.
+var rpzRDataNameFields = map[string][]int{
+	"PTR": {0}, "MX": {1}, "AFSDB": {1}, "KX": {1},
+	"SVCB": {1}, "HTTPS": {1}, "SRV": {3}, "RP": {0, 1}, "SIG": {7},
+}
+
+// qualifyRPZRDataNames resolves master-file domain-name fields against origin
+// (RFC 1035 §5.1) while retaining the original spacing and quoted strings.
+func qualifyRPZRDataNames(rtype, rdata, origin string) string {
+	origin = strings.TrimSuffix(strings.TrimSpace(origin), ".")
+	if origin == "" {
+		return rdata
+	}
+	spans := rpzRDataFieldSpans(rdata)
+	fields := make([]string, len(spans))
+	for i, span := range spans {
+		fields[i] = rdata[span[0]:span[1]]
+	}
+	indices := rpzRDataNameFields[rtype]
+	switch rtype {
+	case "NAPTR":
+		if len(fields) == 6 {
+			indices = []int{5}
+		}
+	case "IPSECKEY":
+		if len(fields) >= 4 && fields[1] == "3" {
+			indices = []int{3}
+		}
+	case "HIP":
+		for i := 3; i < len(fields); i++ {
+			indices = append(indices, i)
+		}
+	}
+
+	var b strings.Builder
+	last := 0
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(fields) {
+			continue
+		}
+		name := fields[idx]
+		if name == "." || strings.HasSuffix(name, ".") {
+			continue
+		}
+		qualified := name + "." + origin
+		if name == "@" {
+			qualified = origin
+		}
+		b.WriteString(rdata[last:spans[idx][0]])
+		b.WriteString(qualified)
+		last = spans[idx][1]
+	}
+	if last == 0 {
+		return rdata
+	}
+	b.WriteString(rdata[last:])
+	return b.String()
+}
+
+// rpzRDataFieldSpans returns whitespace-delimited RDATA fields without
+// splitting quoted character strings or their escaped bytes.
+func rpzRDataFieldSpans(data string) [][2]int {
+	var spans [][2]int
+	for i := 0; i < len(data); {
+		if data[i] == ' ' || data[i] == '\t' {
+			i++
+			continue
+		}
+		start := i
+		inQuotes := false
+		for ; i < len(data); i++ {
+			switch data[i] {
+			case '\\':
+				i++
+			case '"':
+				inQuotes = !inQuotes
+			default:
+				if !inQuotes && (data[i] == ' ' || data[i] == '\t') {
+					spans = append(spans, [2]int{start, i})
+					goto next
+				}
+			}
+		}
+		if i > len(data) {
+			i = len(data)
+		}
+		spans = append(spans, [2]int{start, i})
+	next:
+	}
+	return spans
+}
+
 // rdataText returns the RDATA of a record line: the text after its first
 // n fields, without an unquoted ";" comment.
 func rdataText(line string, n int) string {
@@ -526,7 +620,12 @@ func (e *Engine) parseLineTTLWithOrigin(line, policyName string, defaultTTL uint
 	owner = strings.TrimSuffix(owner, ".")
 	trigger, pattern := e.parseOwnerName(owner)
 
-	// Determine action from record type and rdata
+	// Determine action from record type and rdata. Local Data domain names use
+	// master-file origin rules; CNAME is qualified below after RPZ controls are
+	// distinguished from ordinary redirect targets.
+	if rtype != "CNAME" {
+		rdata = qualifyRPZRDataNames(rtype, rdata, origin)
+	}
 	action, overrideData := e.parseAction(rtype, rdata)
 	if action == ActionCNAME {
 		rawTarget := strings.Trim(strings.TrimSpace(rdata), "\"")
