@@ -339,7 +339,7 @@ func (e *Engine) loadFile(filename string) error {
 			}
 		}
 
-		rule, err := e.parseLineTTL(line, policyName, defaultTTL)
+		rule, err := e.parseLineTTLWithOrigin(line, policyName, defaultTTL, origin)
 		if err != nil {
 			if e.logger != nil {
 				e.logger.Warnf("rpz: skipping malformed line %d in %s: %v", lineNum, filename, err)
@@ -355,8 +355,13 @@ func (e *Engine) loadFile(filename string) error {
 			strings.HasSuffix(rule.Pattern, "."+apex) {
 			rule.Pattern = rule.Pattern[:len(rule.Pattern)-len(apex)-1]
 		}
+		legacySelfTarget := rule.Pattern
+		if apex != "" {
+			legacySelfTarget += "." + apex
+		}
 		if rule.Trigger == TriggerQNAME && rule.Action == ActionCNAME &&
-			strings.EqualFold(rule.OverrideData, rule.Pattern) {
+			(strings.EqualFold(rule.OverrideData, rule.Pattern) ||
+				strings.EqualFold(rule.OverrideData, legacySelfTarget)) {
 			// draft-vixie-dnsop-dns-rpz-00 §10: a CNAME to the trigger QNAME
 			// is the deprecated PASSTHRU encoding, "still recognized by RPZ
 			// subscriber implementations"; it was a CNAME to itself (F884).
@@ -449,6 +454,13 @@ func (e *Engine) parseLine(line, policyName string) (*Rule, error) {
 
 // parseLineTTL is parseLine with the TTL of a record that states none.
 func (e *Engine) parseLineTTL(line, policyName string, defaultTTL uint32) (*Rule, error) {
+	return e.parseLineTTLWithOrigin(line, policyName, defaultTTL, "")
+}
+
+// parseLineTTLWithOrigin applies origin to relative domain names in RDATA
+// while loading a DNS master file. parseLineTTL intentionally has no implicit
+// origin for callers that parse standalone rules.
+func (e *Engine) parseLineTTLWithOrigin(line, policyName string, defaultTTL uint32, origin string) (*Rule, error) {
 	fields := strings.Fields(line)
 	if len(fields) < 3 {
 		return nil, fmt.Errorf("too few fields")
@@ -516,6 +528,15 @@ func (e *Engine) parseLineTTL(line, policyName string, defaultTTL uint32) (*Rule
 
 	// Determine action from record type and rdata
 	action, overrideData := e.parseAction(rtype, rdata)
+	if action == ActionCNAME {
+		rawTarget := strings.Trim(strings.TrimSpace(rdata), "\"")
+		if !strings.HasSuffix(rawTarget, ".") {
+			origin = strings.TrimSuffix(origin, ".")
+			if origin != "" {
+				overrideData += "." + origin
+			}
+		}
+	}
 	var rrType string
 	if action == ActionOverride {
 		if protocol.ParseRDataText(rtype, overrideData) == nil {
