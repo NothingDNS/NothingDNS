@@ -139,3 +139,35 @@ func TestLegacyReplyCapsTTLAndKeepsID(t *testing.T) {
 		t.Fatalf("AAAA question answered with %s", protocol.TypeString(m.Answers[0].Type))
 	}
 }
+
+// TestQueryClassMustMatch (F910): RFC 6762 §6 matches the question class
+// (ANY matches everything); the responder only has class IN records, so a
+// CHAOS-class question is not answered, while QU+IN and ANY still are.
+func TestQueryClassMustMatch(t *testing.T) {
+	group := rfcListen(t, "127.0.0.1")
+	defer group.Close()
+	port := group.LocalAddr().(*net.UDPAddr).Port
+	r := NewResponder(Config{Enabled: true, MulticastIP: "127.0.0.1", Port: port}, nil)
+	r.respLimiter = nil
+	r.conn = rfcListen(t, "127.0.0.1")
+	defer r.conn.Close()
+	r.hostnames["nothingdns.local."] = net.IPv4(192, 0, 2, 7)
+	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.2"), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+
+	rfcAsk(t, r, "nothingdns.local.", protocol.TypeA, protocol.ClassCH, peer)
+	if m := rfcResponse(group); m != nil {
+		t.Fatalf("class CH question answered: %+v", m.Answers)
+	}
+	rfcAsk(t, r, "nothingdns.local.", protocol.TypeA, protocol.ClassANY, peer)
+	if m := rfcResponse(group); m == nil || len(m.Answers) != 1 {
+		t.Fatal("class ANY question not answered")
+	}
+	rfcAsk(t, r, "nothingdns.local.", protocol.TypeA, protocol.ClassIN|0x8000, peer)
+	if m := rfcResponse(peer); m == nil || len(m.Answers) != 1 {
+		t.Fatal("QU class IN question not answered")
+	}
+}

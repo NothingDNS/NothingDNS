@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **mDNS answered questions of any class**: a query for the configured `mdns.hostname` in class CHAOS (or any class other than IN) was answered with the IN address record. RFC 6762 §6 requires the record class to match the question class unless that is ANY; such questions are now ignored (QU-bit IN and ANY questions are still answered).
+
 ## [1.5.0-rc.1] — 2026-12-01
 
 ### Security

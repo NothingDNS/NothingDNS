@@ -483,6 +483,11 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 		if q == nil || q.Name == nil {
 			continue
 		}
+		// RFC 6762 §6: the record class must match the question class
+		// unless that is ANY; every record here is class IN.
+		if c := q.QClass &^ 0x8000; c != protocol.ClassIN && c != protocol.ClassANY {
+			continue
+		}
 		qs = append(qs, mdnsQuestion{strings.ToLower(strings.TrimSuffix(q.Name.String(), ".")), q.QType})
 		// RFC 6762 §5.4: the top bit of the class asks for a unicast reply.
 		if q.QClass&0x8000 == 0 {
