@@ -108,6 +108,20 @@ func TestSecondAnnouncementSpacedOneSecond(t *testing.T) {
 	}
 }
 
+func TestSecondAnnouncementAtOneSecond(t *testing.T) {
+	got := announceBubble(t, func(r *Responder, stop func()) {
+		if err := r.RegisterHostname("nothingdns.local.", net.IPv4(192, 0, 2, 7)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(AnnounceDelay)
+		synctest.Wait()
+		stop()
+	})
+	if n := countType(got, protocol.TypeA, true); n != 2 {
+		t.Fatalf("A announcements at exactly +1 s = %d, want 2: %v", n, got)
+	}
+}
+
 func TestNoAnnouncementAfterUnregister(t *testing.T) {
 	svc := &Service{InstanceName: "printer", ServiceType: "_ipp._tcp", HostName: "printer.local.", Port: 631}
 	got := announceBubble(t, func(r *Responder, _ func()) {
