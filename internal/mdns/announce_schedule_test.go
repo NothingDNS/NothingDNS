@@ -141,3 +141,19 @@ func TestNoAnnouncementAfterUnregister(t *testing.T) {
 		t.Fatalf("last record sent is not a goodbye: %v", got)
 	}
 }
+
+// TestStopSendsGoodbyes (F912): RFC 6762 §10.1 — a clean shutdown withdraws
+// the announced hostname with the same rdata and TTL 0.
+func TestStopSendsGoodbyes(t *testing.T) {
+	sink := rfcListen(t, "127.0.0.1")
+	defer sink.Close()
+	r := NewResponder(Config{Enabled: true, MulticastIP: "127.0.0.1", Port: sink.LocalAddr().(*net.UDPAddr).Port}, nil)
+	r.conn = rfcListen(t, "127.0.0.1")
+	r.stopCh, r.running = make(chan struct{}), true
+	r.hostnames["nothingdns.local."] = net.IPv4(192, 0, 2, 7)
+	r.Stop()
+	got := announceDrain(sink)
+	if len(got) != 1 || got[0] != (announced{protocol.TypeA, 0}) {
+		t.Fatalf("records sent on Stop = %v, want one A with TTL 0", got)
+	}
+}

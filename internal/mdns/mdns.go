@@ -230,6 +230,9 @@ func (r *Responder) Stop() {
 	// deadlock against the Wait. Clearing the field after the Wait orders every
 	// reader (which lives inside a wg goroutine) before the write.
 	r.wg.Wait()
+	// RFC 6762 §10.1: on a clean shutdown, withdraw what was announced with
+	// TTL-0 goodbyes so neighbours drop it now, not when it expires.
+	r.sendGoodbyes()
 	r.conn = nil
 	if conn != nil {
 		r.closeUDPConn(conn)
@@ -857,6 +860,50 @@ func (r *Responder) sendGoodbye(fullName string, svc *Service) {
 		Port: r.config.Port,
 	}
 	r.sendMulticast(msg, multicastAddr)
+}
+
+// sendGoodbyes multicasts a TTL-0 goodbye for every registered hostname and
+// service (RFC 6762 §10.1). The registrations themselves are kept.
+func (r *Responder) sendGoodbyes() {
+	r.hostnamesMu.RLock()
+	for hostname, ip := range r.hostnames {
+		r.sendHostnameGoodbye(hostname, ip)
+	}
+	r.hostnamesMu.RUnlock()
+
+	r.servicesMu.RLock()
+	for fullName, svc := range r.services {
+		r.sendGoodbye(fullName, svc)
+	}
+	r.servicesMu.RUnlock()
+}
+
+// sendHostnameGoodbye multicasts the hostname's address record, same rdata
+// as announced, with TTL 0 (RFC 6762 §10.1).
+func (r *Responder) sendHostnameGoodbye(hostname string, ip net.IP) {
+	var (
+		rtype uint16
+		rdata protocol.RData
+	)
+	if ip4 := ip.To4(); ip4 != nil {
+		rtype, rdata = protocol.TypeA, &protocol.RDataA{Address: [4]byte(ip4)}
+	} else if ip16 := ip.To16(); ip16 != nil {
+		rtype, rdata = protocol.TypeAAAA, &protocol.RDataAAAA{Address: [16]byte(ip16)}
+	} else {
+		return
+	}
+	rr, err := protocol.NewResourceRecord(hostname, rtype, protocol.ClassIN, 0, rdata)
+	if err != nil {
+		return
+	}
+	msg := protocol.NewMessage(protocol.Header{
+		ID:      0, // RFC 6762 §18.1: zero in multicast messages
+		Flags:   protocol.NewResponseFlags(protocol.RcodeSuccess),
+		ANCount: 1,
+	})
+	msg.Header.Flags.AA = true // RFC 6762 §18.4: mDNS responses MUST set AA
+	msg.Answers = append(msg.Answers, rr)
+	r.sendMulticast(msg, &net.UDPAddr{IP: net.ParseIP(r.config.MulticastIP), Port: r.config.Port})
 }
 
 // sendMulticast sends a DNS message to the specified UDP address.
