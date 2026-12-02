@@ -52,7 +52,7 @@ func failureKey(q *query) string {
 	if q.msg != nil && q.msg.Header.Flags.CD {
 		cd = "1"
 	}
-	return strings.ToLower(canonicalize(q.qname)) + "|" + strconv.Itoa(int(q.q.QType)) + "|" + strconv.Itoa(int(q.q.QClass)) + "|" + cd
+	return strings.ToLower(canonicalize(queryKeyName(q))) + "|" + strconv.Itoa(int(q.q.QType)) + "|" + strconv.Itoa(int(q.q.QClass)) + "|" + cd
 }
 
 // active reports whether key failed within failureCacheTTL.

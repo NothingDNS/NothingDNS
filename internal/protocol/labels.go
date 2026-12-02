@@ -183,6 +183,43 @@ func (n *Name) String() string {
 	return result
 }
 
+// EscapedString is String with a '.' or '\' inside a label written as "\."
+// or "\\" (RFC 1035 §5.1). A label may hold any octet (RFC 2181 §11), so
+// String renders the 2-label {"www.example","com"} and www.example.com alike;
+// EscapedString never renders two names alike and is what a key shared
+// between clients must be built from. It equals String for every name
+// without such a label.
+func (n *Name) EscapedString() string {
+	if n == nil {
+		return "."
+	}
+	special := false
+	forEachWireLabel(n.wire, func(label []byte) bool {
+		for _, c := range label {
+			if c == '.' || c == '\\' {
+				special = true
+				return false
+			}
+		}
+		return true
+	})
+	if !special {
+		return n.String()
+	}
+	var b strings.Builder
+	forEachWireLabel(n.wire, func(label []byte) bool {
+		for _, c := range label {
+			if c == '.' || c == '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(c)
+		}
+		b.WriteByte('.')
+		return true
+	})
+	return b.String()
+}
+
 // IsRoot returns true if this is the root domain.
 func (n *Name) IsRoot() bool {
 	if n == nil {

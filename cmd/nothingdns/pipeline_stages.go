@@ -207,9 +207,20 @@ func doBitStage(h *integratedHandler) Stage {
 				q.doBit = optHdr.DO
 			}
 		}
-		q.cacheKey = cache.MakeKey(q.qname, q.qtype, q.doBit)
+		q.cacheKey = cache.MakeKey(queryKeyName(q), q.qtype, q.doBit)
 		return false, nil
 	}
+}
+
+// queryKeyName is the query name for keys of stores shared between clients
+// (answer cache, failure cache). q.qname cannot be used: a label may hold a
+// '.' (RFC 2181 §11), and {"www.example","com"} renders like www.example.com,
+// so one client's answer would be served for the other name (F913).
+func queryKeyName(q *query) string {
+	if q.q != nil && q.q.Name != nil {
+		return q.q.Name.EscapedString()
+	}
+	return q.qname
 }
 
 // cacheStage checks the DNS cache before any upstream resolution.

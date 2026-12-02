@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A client could make the cache answer another name** (cache poisoning, denial of service): a DNS label may contain any byte, a dot included, so the two-label name `{www.example}.{com}` is a different name from `www.example.com`. Both were keyed alike in the shared answer cache and the RFC 9520 failure cache, while the forwarder asked upstream about the name exactly as the client sent it. One query for the dotted-label name, from any client allowed to recurse, stored its NXDOMAIN (or SERVFAIL) under `www.example.com`, and every client was then refused that name for the negative-cache TTL. Cache keys now escape a `.` or `\` inside a label (RFC 1035 §5.1), so different names never share an entry; ordinary names keep their keys. With `idna.enabled: true` such query names were already rejected.
+
 ### Fixed
 
 - **mDNS answered questions of any class**: a query for the configured `mdns.hostname` in class CHAOS (or any class other than IN) was answered with the IN address record. RFC 6762 §6 requires the record class to match the question class unless that is ANY; such questions are now ignored (QU-bit IN and ANY questions are still answered).
