@@ -131,3 +131,22 @@ func TestCacheKeepsLabelDotNameApart(t *testing.T) {
 		t.Fatalf("www.example.com. A after a query for {www.example}.com = %+v (upstream saw first labels %v); want the A record", r, seen())
 	}
 }
+
+// TestFailureCacheKeepsSpaceLabelApart (F913): the failure-cache key must not
+// trim or otherwise normalise the name — {" www","example","com"} (first
+// label starts with a space octet) is not www.example.com, and its SERVFAIL
+// must not be replayed for the real name.
+func TestFailureCacheKeepsSpaceLabelApart(t *testing.T) {
+	addr, seen := labelDotUpstream(t, true)
+	h := labelDotHandler(t, addr)
+	b := []byte{0x51, 0x51, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 4, ' ', 'w', 'w', 'w', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+	odd, err := protocol.UnpackMessage(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelDotAsk(h, odd)
+	r := labelDotAsk(h, newTestQuery(t, "www.example.com.", protocol.TypeA))
+	if r == nil || r.Header.Flags.RCODE != protocol.RcodeSuccess || len(r.Answers) != 1 {
+		t.Fatalf("www.example.com. A after a SERVFAIL for {\" www\"}.example.com = %+v (upstream saw first labels %v); want the A record", r, seen())
+	}
+}

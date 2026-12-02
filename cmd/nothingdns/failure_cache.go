@@ -12,10 +12,10 @@ package main
 
 import (
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/nothingdns/nothingdns/internal/cache"
 	"github.com/nothingdns/nothingdns/internal/protocol"
 )
 
@@ -52,7 +52,9 @@ func failureKey(q *query) string {
 	if q.msg != nil && q.msg.Header.Flags.CD {
 		cd = "1"
 	}
-	return strings.ToLower(canonicalize(queryKeyName(q))) + "|" + strconv.Itoa(int(q.q.QType)) + "|" + strconv.Itoa(int(q.q.QClass)) + "|" + cd
+	// MakeKey folds ASCII case only; trimming or Unicode case folding would
+	// merge distinct names (a label may start with a space octet, F913).
+	return cache.MakeKey(queryKeyName(q), q.q.QType, cd == "1") + "|" + strconv.Itoa(int(q.q.QClass))
 }
 
 // active reports whether key failed within failureCacheTTL.
