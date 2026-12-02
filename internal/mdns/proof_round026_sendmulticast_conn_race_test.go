@@ -13,7 +13,7 @@
 //	r.conn = nil                        // write, under r.lifecycleMu only
 //
 // Both are reachable concurrently in production: sendMulticast runs on the
-// receiveLoop / maintenanceLoop goroutines (via handleQuery / announceAll),
+// receiveLoop goroutine (via handleQuery) and the delayed announcement (announceAgain),
 // while Stop runs on the caller's goroutine, and Stop only reaches
 // r.wg.Wait() AFTER it has already nil'd the field — so the WaitGroup does
 // not order the two accesses either.
@@ -89,8 +89,8 @@ func TestSendMulticastConnRace_Concurrent(t *testing.T) {
 	started := make(chan struct{})
 
 	// Model the ONLY real caller of sendMulticast: it runs inside a
-	// wg-tracked loop goroutine (receiveLoop / maintenanceLoop via
-	// handleQuery / announceAll), exactly as in production. A reader OUTSIDE
+	// wg-tracked goroutine (receiveLoop via handleQuery, or the
+	// second announcement in announceAgain), as in production. A reader OUTSIDE
 	// the WaitGroup would not be ordered by wg.Wait() and is unfaithful.
 	r.wg.Add(1)
 	go func() {

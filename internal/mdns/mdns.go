@@ -263,8 +263,15 @@ func (r *Responder) RegisterService(svc *Service) error {
 	r.services[stored.FullServiceName()] = stored
 	r.servicesMu.Unlock()
 
-	// Send announcement
+	// Send announcement, and the second one a second later (RFC 6762 §8.3)
 	r.announceService(stored)
+	r.announceAgain(func() {
+		r.servicesMu.RLock()
+		defer r.servicesMu.RUnlock()
+		if r.services[stored.FullServiceName()] == stored {
+			r.announceService(stored)
+		}
+	})
 
 	if r.logger != nil {
 		r.logger.Infof("mDNS: registered service %s", stored.FullServiceName())
@@ -305,8 +312,15 @@ func (r *Responder) RegisterHostname(hostname string, ip net.IP) error {
 	r.hostnames[hostname] = storedIP
 	r.hostnamesMu.Unlock()
 
-	// Announce hostname
+	// Announce hostname, and again a second later (RFC 6762 §8.3)
 	r.announceHostname(hostname, storedIP)
+	r.announceAgain(func() {
+		r.hostnamesMu.RLock()
+		defer r.hostnamesMu.RUnlock()
+		if ip, ok := r.hostnames[hostname]; ok && ip.Equal(storedIP) {
+			r.announceHostname(hostname, storedIP)
+		}
+	})
 
 	return nil
 }
@@ -933,25 +947,36 @@ func (r *Responder) maintenanceLoop(stopCh <-chan struct{}) {
 		case <-stopCh:
 			return
 		case <-ticker.C:
-			r.announceAll()
+			// No re-announcement here: RFC 6762 §8.3 forbids regular
+			// periodic announcements; peers re-query before the TTL ends.
 			r.cache.Expire()
 		}
 	}
 }
 
-// announceAll re-announces all registered services and hostnames.
-func (r *Responder) announceAll() {
-	r.servicesMu.RLock()
-	for _, svc := range r.services {
-		r.announceService(svc)
+// announceAgain runs send once AnnounceDelay from now, the second of the
+// two announcements RFC 6762 §8.3 requires, unless the responder stops
+// first. send must re-check that the record is still registered unchanged.
+// The goroutine is wg-tracked so Stop orders it before clearing r.conn.
+func (r *Responder) announceAgain(send func()) {
+	r.lifecycleMu.Lock()
+	if !r.running {
+		r.lifecycleMu.Unlock()
+		return
 	}
-	r.servicesMu.RUnlock()
-
-	r.hostnamesMu.RLock()
-	for hostname, ip := range r.hostnames {
-		r.announceHostname(hostname, ip)
-	}
-	r.hostnamesMu.RUnlock()
+	stopCh := r.stopCh
+	r.wg.Add(1)
+	r.lifecycleMu.Unlock()
+	go func() {
+		defer r.wg.Done()
+		t := time.NewTimer(AnnounceDelay)
+		defer t.Stop()
+		select {
+		case <-stopCh:
+		case <-t.C:
+			send()
+		}
+	}()
 }
 
 // Cache implements a cache for discovered mDNS services.

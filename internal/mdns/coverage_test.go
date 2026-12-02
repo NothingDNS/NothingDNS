@@ -595,46 +595,6 @@ func TestResponder_SendServiceResponse(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// announceAll
-// ---------------------------------------------------------------------------
-
-func TestResponder_AnnounceAll(t *testing.T) {
-	logger := util.NewLogger(util.INFO, util.TextFormat, nil)
-	r := NewResponder(DefaultConfig(), logger)
-
-	// Register some services and hostnames
-	svc := &Service{
-		InstanceName: "Announce",
-		ServiceType:  "_http._tcp",
-		Domain:       "local",
-		HostName:     "announce.local",
-		Port:         80,
-		TTL:          120,
-	}
-	r.servicesMu.Lock()
-	r.services[svc.FullServiceName()] = svc
-	r.servicesMu.Unlock()
-
-	ip := net.ParseIP("10.0.0.1")
-	r.hostnamesMu.Lock()
-	r.hostnames["announce.local."] = ip
-	r.hostnamesMu.Unlock()
-
-	// announceAll iterates all services and hostnames, calling no-op stubs
-	r.announceAll()
-	// No panic = pass
-}
-
-func TestResponder_AnnounceAll_Empty(t *testing.T) {
-	logger := util.NewLogger(util.INFO, util.TextFormat, nil)
-	r := NewResponder(DefaultConfig(), logger)
-
-	// No services or hostnames registered
-	r.announceAll()
-	// No panic = pass
-}
-
-// ---------------------------------------------------------------------------
 // probeHostname - already probed shortcut
 // ---------------------------------------------------------------------------
 

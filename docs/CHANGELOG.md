@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **mDNS answered questions of any class**: a query for the configured `mdns.hostname` in class CHAOS (or any class other than IN) was answered with the IN address record. RFC 6762 §6 requires the record class to match the question class unless that is ANY; such questions are now ignored (QU-bit IN and ANY questions are still answered).
+- **mDNS re-announced every 30 seconds and announced a new name only once**: RFC 6762 §8.3 requires at least two announcements one second apart when a record is registered, and forbids regular periodic announcements. The hostname (and any registered service) was announced once, then re-multicast every 30 s for as long as the server ran. It is now announced twice, one second apart, and afterwards only answered when asked; the second announcement is skipped if the responder stops or the record is withdrawn or changed in that second.
 
 ## [1.5.0-rc.1] — 2026-12-01
 
