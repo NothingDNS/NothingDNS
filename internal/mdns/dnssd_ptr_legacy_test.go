@@ -151,3 +151,40 @@ func TestUnregisterServiceGoodbyeIncludesPTR(t *testing.T) {
 		t.Fatalf("ANCount %d != %d answers", msgs[0].Header.ANCount, len(msgs[0].Answers))
 	}
 }
+
+// TestServiceGoodbyeRepeatsAnnouncedRdata (F914): a goodbye repeats each
+// record's rdata with TTL 0 (RFC 6762 §10.1). Peers match on the rdata, so an
+// SRV/TXT goodbye with placeholder data left the instance's SRV and TXT cached.
+func TestServiceGoodbyeRepeatsAnnouncedRdata(t *testing.T) {
+	r, sink := rgHarness(t, true)
+	svc := testWebService()
+	svc.TXT = map[string]string{"path": "/"}
+	r.services[svc.FullServiceName()] = svc
+	r.announceService(svc)
+	r.UnregisterService(svc.FullServiceName())
+
+	pack := func(rr *protocol.ResourceRecord) string {
+		b := make([]byte, 512)
+		n, err := rr.Data.Pack(b, 0)
+		if err != nil {
+			t.Fatalf("pack %v: %v", rr, err)
+		}
+		return string(b[:n])
+	}
+	announced := map[uint16]string{}
+	goodbye := map[uint16]string{}
+	for _, m := range rgDrain(t, sink) {
+		for _, rr := range m.Answers {
+			if rr.TTL == 0 {
+				goodbye[rr.Type] = pack(rr)
+			} else {
+				announced[rr.Type] = pack(rr)
+			}
+		}
+	}
+	for _, typ := range []uint16{protocol.TypeSRV, protocol.TypeTXT, protocol.TypePTR} {
+		if announced[typ] == "" || goodbye[typ] != announced[typ] {
+			t.Fatalf("type %d: goodbye rdata %q, announced %q", typ, goodbye[typ], announced[typ])
+		}
+	}
+}

@@ -967,14 +967,14 @@ func (c *closeErrorConn) Close() error {
 }
 
 // ---------------------------------------------------------------------------
-// sendGoodbye (no-op stub)
+// sendGoodbye (nil service: nothing was announced)
 // ---------------------------------------------------------------------------
 
 func TestResponder_SendGoodbye(t *testing.T) {
 	logger := util.NewLogger(util.INFO, util.TextFormat, nil)
 	r := NewResponder(DefaultConfig(), logger)
 
-	r.sendGoodbye("service._http._tcp.local.", nil)
+	r.sendGoodbye(nil)
 	// No panic = pass
 }
 

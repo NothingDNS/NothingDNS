@@ -291,7 +291,7 @@ func (r *Responder) UnregisterService(fullName string) {
 	r.servicesMu.Unlock()
 
 	// Send goodbye packet (TTL=0)
-	r.sendGoodbye(fullName, svc)
+	r.sendGoodbye(svc)
 
 	if r.logger != nil {
 		r.logger.Infof("mDNS: unregistered service %s", fullName)
@@ -736,20 +736,7 @@ func (r *Responder) sendSRVRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 	})
 	msg.Header.Flags.AA = true // RFC 6762 §18.4: mDNS responses MUST set AA
 
-	// Parse target hostname
-	targetName, err := protocol.ParseName(svc.HostName)
-	if err != nil {
-		return
-	}
-
-	// Create SRV record data (RFC 2782)
-	rdata := &protocol.RDataSRV{
-		Priority: 0,
-		Weight:   0,
-		Port:     uint16(svc.Port),
-		Target:   targetName,
-	}
-	rr, err := protocol.NewResourceRecord(svc.FullServiceName(), protocol.TypeSRV, protocol.ClassIN, svc.TTL, rdata)
+	rr, err := serviceSRVRecord(svc, svc.TTL)
 	if err != nil {
 		return
 	}
@@ -757,6 +744,17 @@ func (r *Responder) sendSRVRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 
 	// Send the response
 	r.sendReply(msg, dst, lq)
+}
+
+// serviceSRVRecord builds the instance's SRV record (RFC 2782). The goodbye
+// uses it too, so it repeats the announced rdata (RFC 6762 §10.1).
+func serviceSRVRecord(svc *Service, ttl uint32) (*protocol.ResourceRecord, error) {
+	target, err := protocol.ParseName(svc.HostName)
+	if err != nil {
+		return nil, err
+	}
+	return protocol.NewResourceRecord(svc.FullServiceName(), protocol.TypeSRV, protocol.ClassIN, ttl,
+		&protocol.RDataSRV{Port: uint16(svc.Port), Target: target})
 }
 
 // sendTXTRecord sends a TXT record response.
@@ -770,7 +768,19 @@ func (r *Responder) sendTXTRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 	})
 	msg.Header.Flags.AA = true // RFC 6762 §18.4: mDNS responses MUST set AA
 
-	// Create TXT record data from service TXT map
+	rr, err := serviceTXTRecord(svc, svc.TTL)
+	if err != nil {
+		return
+	}
+	msg.Answers = append(msg.Answers, rr)
+
+	// Send the response
+	r.sendReply(msg, dst, lq)
+}
+
+// serviceTXTRecord builds the instance's TXT record from svc.TXT. The goodbye
+// uses it too, so it repeats the announced rdata (RFC 6762 §10.1).
+func serviceTXTRecord(svc *Service, ttl uint32) (*protocol.ResourceRecord, error) {
 	var txtStrings []string
 	for k, v := range svc.TXT {
 		txtStrings = append(txtStrings, k+"="+v)
@@ -779,16 +789,8 @@ func (r *Responder) sendTXTRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 	if len(txtStrings) == 0 {
 		txtStrings = []string{""}
 	}
-
-	rdata := &protocol.RDataTXT{Strings: txtStrings}
-	rr, err := protocol.NewResourceRecord(svc.FullServiceName(), protocol.TypeTXT, protocol.ClassIN, svc.TTL, rdata)
-	if err != nil {
-		return
-	}
-	msg.Answers = append(msg.Answers, rr)
-
-	// Send the response
-	r.sendReply(msg, dst, lq)
+	return protocol.NewResourceRecord(svc.FullServiceName(), protocol.TypeTXT, protocol.ClassIN, ttl,
+		&protocol.RDataTXT{Strings: txtStrings})
 }
 
 // sendQuery sends an mDNS query.
@@ -817,40 +819,30 @@ func (r *Responder) sendQuery(name string, qtype uint16) {
 	r.sendMulticast(msg, multicastAddr)
 }
 
-// sendGoodbye sends a goodbye packet (TTL=0) for a service. svc, when known,
-// adds the TTL=0 PTR that DNS-SD browsers key their instance lists on.
-func (r *Responder) sendGoodbye(fullName string, svc *Service) {
-	// Build DNS response message with TTL=0 to indicate removal
+// sendGoodbye sends a goodbye packet (TTL=0) for a service's SRV, TXT and PTR
+// records; the PTR is what DNS-SD browsers key their instance lists on.
+func (r *Responder) sendGoodbye(svc *Service) {
+	// A goodbye repeats each announced record's rdata with TTL 0 (RFC 6762
+	// §10.1); peers match on the rdata, so placeholder data removes nothing.
+	// Without a registered service nothing was announced.
+	if svc == nil {
+		return
+	}
 	msg := protocol.NewMessage(protocol.Header{
-		ID:      0, // RFC 6762 §18.1: zero in multicast messages
-		Flags:   protocol.NewResponseFlags(protocol.RcodeSuccess),
-		QDCount: 0,
-		ANCount: 2, // SRV and TXT
+		ID:    0, // RFC 6762 §18.1: zero in multicast messages
+		Flags: protocol.NewResponseFlags(protocol.RcodeSuccess),
 	})
 	msg.Header.Flags.AA = true // RFC 6762 §18.4: mDNS responses MUST set AA
 
-	// Parse empty target for SRV
-	emptyName, _ := protocol.ParseName("")
-
-	// Add SRV record with TTL=0 (RFC 6762 Section 7.1)
-	srvRR, err := protocol.NewResourceRecord(fullName, protocol.TypeSRV, protocol.ClassIN, 0,
-		&protocol.RDataSRV{Priority: 0, Weight: 0, Port: 0, Target: emptyName})
-	if err == nil {
+	if srvRR, err := serviceSRVRecord(svc, 0); err == nil {
 		msg.Answers = append(msg.Answers, srvRR)
 	}
-
-	// Add TXT record with TTL=0
-	txtRR, err := protocol.NewResourceRecord(fullName, protocol.TypeTXT, protocol.ClassIN, 0,
-		&protocol.RDataTXT{Strings: []string{""}})
-	if err == nil {
+	if txtRR, err := serviceTXTRecord(svc, 0); err == nil {
 		msg.Answers = append(msg.Answers, txtRR)
 	}
-
-	// Add PTR record with TTL=0 so browsers drop the instance (RFC 6762 §10.1)
-	if svc != nil {
-		if ptrRR, err := servicePTRRecord(svc, 0); err == nil {
-			msg.Answers = append(msg.Answers, ptrRR)
-		}
+	// The PTR goodbye makes browsers drop the instance.
+	if ptrRR, err := servicePTRRecord(svc, 0); err == nil {
+		msg.Answers = append(msg.Answers, ptrRR)
 	}
 	msg.Header.ANCount = uint16(len(msg.Answers))
 
@@ -872,8 +864,8 @@ func (r *Responder) sendGoodbyes() {
 	r.hostnamesMu.RUnlock()
 
 	r.servicesMu.RLock()
-	for fullName, svc := range r.services {
-		r.sendGoodbye(fullName, svc)
+	for _, svc := range r.services {
+		r.sendGoodbye(svc)
 	}
 	r.servicesMu.RUnlock()
 }
