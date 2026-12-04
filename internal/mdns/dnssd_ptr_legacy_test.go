@@ -188,3 +188,28 @@ func TestServiceGoodbyeRepeatsAnnouncedRdata(t *testing.T) {
 		}
 	}
 }
+
+// TestServiceTXTRdataStable (F915): one service is one TXT record. Building
+// the strings in map order gave a different rdata on most sends, so peers
+// cached several TXT records for the instance and a goodbye matched only one.
+func TestServiceTXTRdataStable(t *testing.T) {
+	svc := testWebService()
+	svc.TXT = map[string]string{"txtvers": "1", "path": "/", "u": "admin", "a": "b", "c": "d", "e": "f"}
+	first, err := serviceTXTRecord(svc, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		rr, err := serviceTXTRecord(svc, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rr.Data.String() != first.Data.String() {
+			t.Fatalf("TXT rdata changed between sends: %s vs %s", rr.Data, first.Data)
+		}
+	}
+	want := `"a=b" "c=d" "e=f" "path=/" "txtvers=1" "u=admin"`
+	if got := first.Data.String(); got != want {
+		t.Fatalf("TXT rdata = %s, want %s", got, want)
+	}
+}
