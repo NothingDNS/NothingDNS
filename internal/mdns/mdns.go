@@ -617,9 +617,22 @@ func (r *Responder) sendReply(msg *protocol.Message, dst *net.UDPAddr, lq *legac
 			}
 		}
 		msg.Header.QDCount = uint16(len(msg.Questions))
+	} else {
+		// RFC 6762 §10.2: responses to port 5353 set the cache-flush bit on
+		// unique records, so peers drop rdata this host no longer has (an
+		// old address after a change). Never on the shared DNS-SD PTR, and
+		// never in legacy unicast replies (§6.7).
+		for _, rr := range msg.Answers {
+			if rr.Type != protocol.TypePTR {
+				rr.Class |= cacheFlushBit
+			}
+		}
 	}
 	r.sendMulticast(msg, dst)
 }
+
+// cacheFlushBit is the top bit of an mDNS record's rrclass (RFC 6762 §10.2).
+const cacheFlushBit = 0x8000
 
 // sendHostnameResponse sends an A/AAAA record response for a hostname query.
 func (r *Responder) sendHostnameResponse(hostname string, ip net.IP, dst *net.UDPAddr, lq *legacyQuery) {

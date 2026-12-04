@@ -213,3 +213,30 @@ func TestServiceTXTRdataStable(t *testing.T) {
 		t.Fatalf("TXT rdata = %s, want %s", got, want)
 	}
 }
+
+// TestAnnouncementsSetCacheFlushOnUniqueRecords (F916): RFC 6762 §10.2 — the
+// host MUST set the cache-flush bit on unique records (A/AAAA/SRV/TXT) in
+// responses to port 5353, and never on the shared DNS-SD PTR. Without it a
+// changed address or TXT lingered in peer caches next to the new one.
+func TestAnnouncementsSetCacheFlushOnUniqueRecords(t *testing.T) {
+	r, sink := rgHarness(t, true)
+	svc := testWebService()
+	r.announceHostname("web.local.", net.IPv4(192, 0, 2, 9))
+	r.announceService(svc)
+	seen := 0
+	for _, m := range rgDrain(t, sink) {
+		for _, rr := range m.Answers {
+			seen++
+			want := uint16(protocol.ClassIN | 0x8000)
+			if rr.Type == protocol.TypePTR {
+				want = protocol.ClassIN
+			}
+			if rr.Class != want {
+				t.Fatalf("type %d class 0x%04x, want 0x%04x", rr.Type, rr.Class, want)
+			}
+		}
+	}
+	if seen != 4 {
+		t.Fatalf("announced %d records, want 4 (A, PTR, SRV, TXT)", seen)
+	}
+}
