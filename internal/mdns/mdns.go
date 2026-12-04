@@ -795,13 +795,19 @@ func (r *Responder) sendTXTRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 // serviceTXTRecord builds the instance's TXT record from svc.TXT. The goodbye
 // uses it too, so it repeats the announced rdata (RFC 6762 §10.1). Keys are
 // sorted: map order varies per call, and every variant is a distinct record
-// to a peer.
+// to a peer. A "txtvers" key goes first (RFC 6763 §6.7).
 func serviceTXTRecord(svc *Service, ttl uint32) (*protocol.ResourceRecord, error) {
 	keys := make([]string, 0, len(svc.TXT))
 	for k := range svc.TXT {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		vi, vj := strings.EqualFold(keys[i], "txtvers"), strings.EqualFold(keys[j], "txtvers")
+		if vi != vj {
+			return vi
+		}
+		return keys[i] < keys[j]
+	})
 	var txtStrings []string
 	for _, k := range keys {
 		txtStrings = append(txtStrings, k+"="+svc.TXT[k])

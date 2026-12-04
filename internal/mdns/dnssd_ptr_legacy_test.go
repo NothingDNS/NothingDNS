@@ -208,7 +208,8 @@ func TestServiceTXTRdataStable(t *testing.T) {
 			t.Fatalf("TXT rdata changed between sends: %s vs %s", rr.Data, first.Data)
 		}
 	}
-	want := `"a=b" "c=d" "e=f" "path=/" "txtvers=1" "u=admin"`
+	// Sorted by key, with txtvers first (RFC 6763 §6.7).
+	want := `"txtvers=1" "a=b" "c=d" "e=f" "path=/" "u=admin"`
 	if got := first.Data.String(); got != want {
 		t.Fatalf("TXT rdata = %s, want %s", got, want)
 	}
