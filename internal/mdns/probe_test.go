@@ -154,3 +154,35 @@ func TestStartReprobesRegisteredNames(t *testing.T) {
 		t.Fatal("name defended by another host kept after the startup probe")
 	}
 }
+
+// TestPendingSetsNoRace (F919): queries handled while Start marks the
+// registrations pending read the pending sets under probingMu. Run with -race.
+func TestPendingSetsNoRace(t *testing.T) {
+	r, _ := rgHarness(t, true)
+	r.hostnames["race.local."] = net.IPv4(192, 0, 2, 12)
+	svc := testWebService()
+	r.services[svc.FullServiceName()] = svc
+	msg := protocol.NewMessage(protocol.Header{Flags: protocol.NewQueryFlags(), QDCount: 1})
+	q, err := protocol.NewQuestion("race.local.", protocol.TypeA, protocol.ClassIN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg.Questions = append(msg.Questions, q)
+	buf := make([]byte, msg.WireLength())
+	n, err := msg.Pack(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: r.config.Port}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			r.handleQuery(buf[:n], from)
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		r.markRegisteredPending()
+	}
+	<-done
+}

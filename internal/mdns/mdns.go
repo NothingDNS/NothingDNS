@@ -210,14 +210,17 @@ func (r *Responder) Start() error {
 	r.stopCh = stopCh
 	r.running = true
 
+	// RFC 6762 §8: on startup, probe and announce every name registered
+	// before Start (or kept across Stop), as for a new registration. They
+	// are marked pending before the receive loop can answer for them.
+	hosts, svcs := r.markRegisteredPending()
+
 	// Start listeners
 	r.wg.Add(2)
 	go r.receiveLoop(conn, stopCh)
 	go r.maintenanceLoop(stopCh)
 
-	// RFC 6762 §8: on startup, probe and announce every name registered
-	// before Start (or kept across Stop), as for a new registration.
-	if hosts, svcs := r.markRegisteredPending(); len(hosts)+len(svcs) > 0 {
+	if len(hosts)+len(svcs) > 0 {
 		r.wg.Add(1)
 		go r.claimRegistered(stopCh, hosts, svcs)
 	}
@@ -560,7 +563,7 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 	// Hostname queries: exact match on (lower-case, no trailing dot).
 	r.hostnamesMu.RLock()
 	for hostname, ip := range r.hostnames {
-		if r.isPending(r.pendingHosts, hostname) {
+		if r.isPending(false, hostname) {
 			continue
 		}
 		host := strings.ToLower(strings.TrimSuffix(hostname, "."))
@@ -587,7 +590,7 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 	// the standard service-type browse never matched anything.
 	r.servicesMu.RLock()
 	for key, svc := range r.services {
-		if r.isPending(r.pendingServices, key) {
+		if r.isPending(true, key) {
 			continue
 		}
 		stype := strings.ToLower(strings.TrimSuffix(svc.ServiceTypeName(), "."))
@@ -919,7 +922,7 @@ func (r *Responder) sendGoodbyes() {
 	r.hostnamesMu.RLock()
 	for hostname, ip := range r.hostnames {
 		// A name not yet probed again since Start was not announced.
-		if !r.isPending(r.pendingHosts, hostname) {
+		if !r.isPending(false, hostname) {
 			r.sendHostnameGoodbye(hostname, ip)
 		}
 	}
@@ -927,7 +930,7 @@ func (r *Responder) sendGoodbyes() {
 
 	r.servicesMu.RLock()
 	for key, svc := range r.services {
-		if !r.isPending(r.pendingServices, key) {
+		if !r.isPending(true, key) {
 			r.sendGoodbye(svc)
 		}
 	}
@@ -1111,11 +1114,15 @@ func (r *Responder) markRegisteredPending() (map[string]net.IP, map[string]*Serv
 	return hosts, svcs
 }
 
-// isPending reports whether key is in set (pendingHosts or pendingServices).
-func (r *Responder) isPending(set map[string]bool, key string) bool {
+// isPending reports whether the hostname (or, with service, the service)
+// registered under key awaits its startup probe.
+func (r *Responder) isPending(service bool, key string) bool {
 	r.probingMu.Lock()
 	defer r.probingMu.Unlock()
-	return set[key]
+	if service {
+		return r.pendingServices[key]
+	}
+	return r.pendingHosts[key]
 }
 
 // claimRegistered probes the names registered before Start, drops any that
