@@ -583,7 +583,7 @@ dnsctl server status
 ```
 Server Status:
   Status:    running
-  Version:   1.5.0-rc.1
+  Version:   1.5.0-rc.2
   Timestamp: 2026-10-21T00:11:16Z
   Cache:
     Size:     0
@@ -656,7 +656,7 @@ dnsctl version
 
 **Output**:
 ```
-dnsctl version 1.5.0-rc.1
+dnsctl version 1.5.0-rc.2
 ```
 
 `dnsctl -version` prints the same version line.
