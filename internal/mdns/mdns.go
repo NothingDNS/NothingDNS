@@ -111,6 +111,12 @@ type Responder struct {
 	probing   map[string]bool
 	probingMu sync.Mutex
 
+	// Registrations (hostnames and services map keys) that Start has not yet
+	// probed again; they are neither answered nor withdrawn until then.
+	// Guarded by probingMu.
+	pendingHosts    map[string]bool
+	pendingServices map[string]bool
+
 	// Per-source response rate limiter (anti-reflection/amplification).
 	respLimiter *mdnsResponseRateLimiter
 }
@@ -208,6 +214,13 @@ func (r *Responder) Start() error {
 	r.wg.Add(2)
 	go r.receiveLoop(conn, stopCh)
 	go r.maintenanceLoop(stopCh)
+
+	// RFC 6762 §8: on startup, probe and announce every name registered
+	// before Start (or kept across Stop), as for a new registration.
+	if hosts, svcs := r.markRegisteredPending(); len(hosts)+len(svcs) > 0 {
+		r.wg.Add(1)
+		go r.claimRegistered(stopCh, hosts, svcs)
+	}
 
 	if r.logger != nil {
 		r.logger.Infof("mDNS responder started on %s:%d", r.config.MulticastIP, r.config.Port)
@@ -547,6 +560,9 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 	// Hostname queries: exact match on (lower-case, no trailing dot).
 	r.hostnamesMu.RLock()
 	for hostname, ip := range r.hostnames {
+		if r.isPending(r.pendingHosts, hostname) {
+			continue
+		}
 		host := strings.ToLower(strings.TrimSuffix(hostname, "."))
 		// The address type that answers: A for IPv4, AAAA for IPv6. An
 		// AAAA question for an IPv4-only host gets no A record.
@@ -570,7 +586,10 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 	// ServiceType instead compared against a non-resolvable "_http._tcp", so
 	// the standard service-type browse never matched anything.
 	r.servicesMu.RLock()
-	for _, svc := range r.services {
+	for key, svc := range r.services {
+		if r.isPending(r.pendingServices, key) {
+			continue
+		}
 		stype := strings.ToLower(strings.TrimSuffix(svc.ServiceTypeName(), "."))
 		full := strings.ToLower(strings.TrimSuffix(svc.FullServiceName(), "."))
 		for _, q := range qs {
@@ -899,13 +918,18 @@ func (r *Responder) sendGoodbye(svc *Service) {
 func (r *Responder) sendGoodbyes() {
 	r.hostnamesMu.RLock()
 	for hostname, ip := range r.hostnames {
-		r.sendHostnameGoodbye(hostname, ip)
+		// A name not yet probed again since Start was not announced.
+		if !r.isPending(r.pendingHosts, hostname) {
+			r.sendHostnameGoodbye(hostname, ip)
+		}
 	}
 	r.hostnamesMu.RUnlock()
 
 	r.servicesMu.RLock()
-	for _, svc := range r.services {
-		r.sendGoodbye(svc)
+	for key, svc := range r.services {
+		if !r.isPending(r.pendingServices, key) {
+			r.sendGoodbye(svc)
+		}
 	}
 	r.servicesMu.RUnlock()
 }
@@ -1003,7 +1027,30 @@ func (r *Responder) probeHostname(hostname string) error {
 	if r.probedHostnames[hostname] {
 		return nil // Already probed
 	}
+	if conflict, _ := r.probeLocked(hostname, nil); conflict {
+		return fmt.Errorf("%s is already in use on the link", hostname)
+	}
+	r.probedHostnames[hostname] = true
+	return nil
+}
 
+// reprobe probes name even if it was probed before, under one probeMu hold.
+// It reports a conflict, and whether stopCh closed before the window ended.
+func (r *Responder) reprobe(name string, stopCh <-chan struct{}) (conflict, stopped bool) {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	delete(r.probedHostnames, name)
+	conflict, stopped = r.probeLocked(name, stopCh)
+	if !conflict && !stopped {
+		r.probedHostnames[name] = true
+	}
+	return conflict, stopped
+}
+
+// probeLocked sends the three probes for hostname and reports whether a
+// conflicting response arrived, and whether stopCh (nil: never) closed first.
+// The caller holds probeMu.
+func (r *Responder) probeLocked(hostname string, stopCh <-chan struct{}) (conflict, stopped bool) {
 	// RFC 6762 §8.1: from the first probe until 250 ms after the third,
 	// any response with a record of that name, of any type, is a conflict
 	// and the host MUST defer. Responses from before the first probe are
@@ -1017,21 +1064,148 @@ func (r *Responder) probeHostname(hostname string) error {
 	r.probingMu.Unlock()
 
 	// Send probe queries
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 3 && !stopped; i++ {
 		r.sendQuery(hostname, protocol.TypeANY)
-		time.Sleep(ProbeInterval)
+		t := time.NewTimer(ProbeInterval)
+		select {
+		case <-t.C:
+		case <-stopCh:
+			stopped = true
+		}
+		t.Stop()
 	}
 
 	r.probingMu.Lock()
-	conflict := r.probing[key]
+	conflict = r.probing[key]
 	delete(r.probing, key)
 	r.probingMu.Unlock()
-	if conflict {
-		return fmt.Errorf("%s is already in use on the link", hostname)
+	return conflict, stopped
+}
+
+// markRegisteredPending marks every current registration as awaiting its
+// startup probe and returns snapshots of them.
+func (r *Responder) markRegisteredPending() (map[string]net.IP, map[string]*Service) {
+	hosts := make(map[string]net.IP)
+	svcs := make(map[string]*Service)
+	r.hostnamesMu.RLock()
+	for k, v := range r.hostnames {
+		hosts[k] = v
+	}
+	r.hostnamesMu.RUnlock()
+	r.servicesMu.RLock()
+	for k, v := range r.services {
+		svcs[k] = v
+	}
+	r.servicesMu.RUnlock()
+
+	r.probingMu.Lock()
+	r.pendingHosts = make(map[string]bool, len(hosts))
+	for k := range hosts {
+		r.pendingHosts[k] = true
+	}
+	r.pendingServices = make(map[string]bool, len(svcs))
+	for k := range svcs {
+		r.pendingServices[k] = true
+	}
+	r.probingMu.Unlock()
+	return hosts, svcs
+}
+
+// isPending reports whether key is in set (pendingHosts or pendingServices).
+func (r *Responder) isPending(set map[string]bool, key string) bool {
+	r.probingMu.Lock()
+	defer r.probingMu.Unlock()
+	return set[key]
+}
+
+// claimRegistered probes the names registered before Start, drops any that
+// another host defends, and announces the rest twice, one second apart
+// (RFC 6762 §8). It runs wg-tracked and never takes lifecycleMu, which Stop
+// holds while it waits for this goroutine.
+func (r *Responder) claimRegistered(stopCh <-chan struct{}, hosts map[string]net.IP, svcs map[string]*Service) {
+	defer r.wg.Done()
+	hostKept := func(name string, ip net.IP) bool {
+		r.hostnamesMu.RLock()
+		defer r.hostnamesMu.RUnlock()
+		cur, ok := r.hostnames[name]
+		return ok && cur.Equal(ip)
+	}
+	svcKept := func(key string, svc *Service) bool {
+		r.servicesMu.RLock()
+		defer r.servicesMu.RUnlock()
+		return r.services[key] == svc
+	}
+	claimedHosts := make(map[string]net.IP)
+	claimedSvcs := make(map[string]*Service)
+
+	for name, ip := range hosts {
+		conflict, stopped := r.reprobe(name, stopCh)
+		if conflict {
+			r.hostnamesMu.Lock()
+			if cur, ok := r.hostnames[name]; ok && cur.Equal(ip) {
+				delete(r.hostnames, name)
+			}
+			r.hostnamesMu.Unlock()
+			if r.logger != nil {
+				r.logger.Warnf("mDNS: %s is already in use on the link; dropped", name)
+			}
+		}
+		if stopped {
+			return
+		}
+		r.probingMu.Lock()
+		delete(r.pendingHosts, name)
+		r.probingMu.Unlock()
+		if !conflict && hostKept(name, ip) {
+			r.announceHostname(name, ip)
+			claimedHosts[name] = ip
+		}
+	}
+	for key, svc := range svcs {
+		conflict, stopped := r.reprobe(svc.FullServiceName(), stopCh)
+		if conflict {
+			r.servicesMu.Lock()
+			if r.services[key] == svc {
+				delete(r.services, key)
+			}
+			r.servicesMu.Unlock()
+			if r.logger != nil {
+				r.logger.Warnf("mDNS: %s is already in use on the link; dropped", key)
+			}
+		}
+		if stopped {
+			return
+		}
+		r.probingMu.Lock()
+		delete(r.pendingServices, key)
+		r.probingMu.Unlock()
+		if !conflict && svcKept(key, svc) {
+			r.announceService(svc)
+			claimedSvcs[key] = svc
+		}
+	}
+	if len(claimedHosts)+len(claimedSvcs) == 0 {
+		return
 	}
 
-	r.probedHostnames[hostname] = true
-	return nil
+	// The second announcement, one second later (RFC 6762 §8.3).
+	t := time.NewTimer(AnnounceDelay)
+	defer t.Stop()
+	select {
+	case <-stopCh:
+		return
+	case <-t.C:
+	}
+	for name, ip := range claimedHosts {
+		if hostKept(name, ip) {
+			r.announceHostname(name, ip)
+		}
+	}
+	for key, svc := range claimedSvcs {
+		if svcKept(key, svc) {
+			r.announceService(svc)
+		}
+	}
 }
 
 // noteProbeConflicts marks every name being probed that a record in the

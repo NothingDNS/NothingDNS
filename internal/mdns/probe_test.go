@@ -112,3 +112,45 @@ func TestProbeConflictDefersToExistingHost(t *testing.T) {
 		t.Fatalf("reply for another name blocked registration: %v", err)
 	}
 }
+
+// waitProbing waits until name (lower-case, no trailing dot) is or is no
+// longer being probed, and reports whether that happened in time.
+func waitProbing(r *Responder, name string, want bool) bool {
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+		r.probingMu.Lock()
+		_, ok := r.probing[name]
+		r.probingMu.Unlock()
+		if ok == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestStartReprobesRegisteredNames (F919): on startup a responder MUST probe
+// and announce its unique records (RFC 6762 §8). A name registered before
+// Start was "probed" with no socket; Start probes it again and drops it when
+// another host defends it.
+func TestStartReprobesRegisteredNames(t *testing.T) {
+	r := NewResponder(Config{Enabled: true, MulticastIP: DefaultMulticastIP, Port: freeUDPPort(t)}, nil)
+	if err := r.RegisterHostname("early.local.", net.IPv4(192, 0, 2, 7)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer r.Stop()
+	if !waitProbing(r, "early.local", true) {
+		t.Fatal("name registered before Start was not probed after Start")
+	}
+	r.handlePacket(probeReply(t, "early.local."), &net.UDPAddr{IP: net.IPv4(192, 0, 2, 200), Port: DefaultPort})
+	if !waitProbing(r, "early.local", false) {
+		t.Fatal("startup probe did not finish")
+	}
+	r.hostnamesMu.RLock()
+	kept := r.hostnames["early.local."] != nil
+	r.hostnamesMu.RUnlock()
+	if kept {
+		t.Fatal("name defended by another host kept after the startup probe")
+	}
+}
