@@ -258,9 +258,10 @@ func (r *Responder) RegisterService(svc *Service) error {
 	}
 	stored := cloneService(svc)
 
-	// Probe for hostname conflicts
-	if err := r.probeHostname(stored.HostName); err != nil {
-		return fmt.Errorf("hostname probe failed: %w", err)
+	// Probe the name whose SRV/TXT records this service claims (RFC 6762
+	// §8.1). HostName is only the SRV target, owned by that host.
+	if err := r.probeHostname(stored.FullServiceName()); err != nil {
+		return fmt.Errorf("service name probe failed: %w", err)
 	}
 
 	r.servicesMu.Lock()
