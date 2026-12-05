@@ -105,6 +105,12 @@ type Responder struct {
 	probedHostnames map[string]bool
 	probeMu         sync.Mutex
 
+	// Names being probed (lower-case, no trailing dot) and whether a
+	// conflicting response arrived (RFC 6762 §8.1). probeMu is held across
+	// the probe sleeps, so the receive path takes only probingMu.
+	probing   map[string]bool
+	probingMu sync.Mutex
+
 	// Per-source response rate limiter (anti-reflection/amplification).
 	respLimiter *mdnsResponseRateLimiter
 }
@@ -146,6 +152,7 @@ func NewResponder(config Config, logger *util.Logger) *Responder {
 		cache:           NewCache(),
 		logger:          logger,
 		probedHostnames: make(map[string]bool),
+		probing:         make(map[string]bool),
 		// 20 responses/sec per source with a burst of 40, up to 4096 tracked
 		// sources — ample for legitimate link-local discovery, throttles a
 		// spoofed-source reflection attempt.
@@ -459,10 +466,15 @@ func (r *Responder) handlePacket(data []byte, src *net.UDPAddr) {
 	flags := binary.BigEndian.Uint16(data[2:4])
 	isResponse := (flags & 0x8000) != 0
 
-	if isResponse && r.config.Browser {
-		// Process response for service discovery
-		r.handleResponse(data, src)
-	} else if !isResponse {
+	if isResponse {
+		// A response naming a name being probed is a conflict whether or
+		// not this host browses (RFC 6762 §8.1).
+		r.noteProbeConflicts(data)
+		if r.config.Browser {
+			// Process response for service discovery
+			r.handleResponse(data, src)
+		}
+	} else {
 		// Process query and send response
 		r.handleQuery(data, src)
 	}
@@ -992,14 +1004,61 @@ func (r *Responder) probeHostname(hostname string) error {
 		return nil // Already probed
 	}
 
+	// RFC 6762 §8.1: from the first probe until 250 ms after the third,
+	// any response with a record of that name, of any type, is a conflict
+	// and the host MUST defer. Responses from before the first probe are
+	// ignored, so the name is listed only now.
+	key := strings.ToLower(strings.TrimSuffix(hostname, "."))
+	r.probingMu.Lock()
+	if r.probing == nil {
+		r.probing = make(map[string]bool)
+	}
+	r.probing[key] = false
+	r.probingMu.Unlock()
+
 	// Send probe queries
 	for i := 0; i < 3; i++ {
 		r.sendQuery(hostname, protocol.TypeANY)
 		time.Sleep(ProbeInterval)
 	}
 
+	r.probingMu.Lock()
+	conflict := r.probing[key]
+	delete(r.probing, key)
+	r.probingMu.Unlock()
+	if conflict {
+		return fmt.Errorf("%s is already in use on the link", hostname)
+	}
+
 	r.probedHostnames[hostname] = true
 	return nil
+}
+
+// noteProbeConflicts marks every name being probed that a record in the
+// Answer section of the response data names (RFC 6762 §8.1).
+func (r *Responder) noteProbeConflicts(data []byte) {
+	r.probingMu.Lock()
+	active := len(r.probing) > 0
+	r.probingMu.Unlock()
+	if !active {
+		return
+	}
+	msg, err := protocol.UnpackMessage(data)
+	if err != nil {
+		return
+	}
+	defer msg.Release()
+	r.probingMu.Lock()
+	defer r.probingMu.Unlock()
+	for _, rr := range msg.Answers {
+		if rr == nil || rr.Name == nil {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSuffix(rr.Name.String(), "."))
+		if _, ok := r.probing[name]; ok {
+			r.probing[name] = true
+		}
+	}
 }
 
 // maintenanceLoop handles periodic maintenance tasks.
