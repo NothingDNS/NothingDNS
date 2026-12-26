@@ -692,8 +692,10 @@ func (c *Client) queryTCPBuf(server *Server, msg *protocol.Message, buf []byte) 
 		return nil, fmt.Errorf("dial tcp: %w", err)
 	}
 
-	// Return connection to pool when done
-	returnToPool := true
+	// Return the connection to the pool only after a complete exchange. After
+	// a reply that does not belong to this query the stream may be out of
+	// step, and every later query on it would fail the same way (F923).
+	returnToPool := false
 	defer func() {
 		if tc == nil {
 			return
@@ -792,6 +794,7 @@ func (c *Client) queryTCPBuf(server *Server, msg *protocol.Message, buf []byte) 
 	}
 
 	server.markSuccess(latency)
+	returnToPool = true
 
 	return resp, nil
 }
