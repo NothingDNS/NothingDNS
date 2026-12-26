@@ -311,7 +311,12 @@ cluster:
 	if q := bootRestoreQuery(addr, "www.example.com."); q != "rcode=REFUSED aa=false" {
 		t.Errorf("F402 boot: config zone deleted by the snapshot still answered: %q, want rcode=REFUSED aa=false", q)
 	}
-	if ax := zoneDelTCPAXFR(addr, "example.com."); ax != "rcode=REFUSED answers=0" {
+	ax := zoneDelTCPAXFR(addr, "example.com.")
+	for strings.HasPrefix(ax, "dial:") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond) // the TCP listener starts after the UDP one
+		ax = zoneDelTCPAXFR(addr, "example.com.")
+	}
+	if ax != "rcode=REFUSED answers=0" {
 		t.Errorf("F402 boot: AXFR of the deleted config zone: %q, want rcode=REFUSED answers=0", ax)
 	}
 }
