@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -411,20 +413,20 @@ type Target struct {
 
 // selectTarget selects a target based on the load balancing strategy.
 func (lb *LoadBalancer) selectTarget() (*Target, error) {
-	return lb.selectTargetExcluding("")
+	return lb.selectTargetExcluding()
 }
 
-// selectTargetExcluding selects a target whose address differs from exclude
-// (when non-empty). Failover uses it: a target that just failed stays "healthy"
+// selectTargetExcluding selects a target at none of the excluded addresses.
+// Failover uses it: a target that just failed stays "healthy"
 // until its third consecutive failure, so a plain re-selection can pick it
 // again and leave a working server unused.
-func (lb *LoadBalancer) selectTargetExcluding(exclude string) (*Target, error) {
+func (lb *LoadBalancer) selectTargetExcluding(exclude ...string) (*Target, error) {
 	lb.mu.RLock()
 	defer lb.mu.RUnlock()
 
 	// Check if we have anycast groups
 	if len(lb.anycastGroups) > 0 {
-		target, err := lb.selectAnycastTargetExcluding(exclude)
+		target, err := lb.selectAnycastTargetExcluding(exclude...)
 		if err == nil && target.Backend != nil && target.Backend.IsHealthy() {
 			return target, nil
 		}
@@ -432,7 +434,7 @@ func (lb *LoadBalancer) selectTargetExcluding(exclude string) (*Target, error) {
 		// failed): the standalone servers configured next to the groups are
 		// the fallback, ahead of an unhealthy anycast backend.
 		if len(lb.servers) > 0 {
-			if standalone, serr := lb.selectStandaloneTargetExcluding(exclude); serr == nil &&
+			if standalone, serr := lb.selectStandaloneTargetExcluding(exclude...); serr == nil &&
 				(err != nil || standalone.Server.IsHealthy()) {
 				return standalone, nil
 			}
@@ -441,43 +443,42 @@ func (lb *LoadBalancer) selectTargetExcluding(exclude string) (*Target, error) {
 	}
 
 	// Fall back to standalone servers
-	return lb.selectStandaloneTargetExcluding(exclude)
+	return lb.selectStandaloneTargetExcluding(exclude...)
 }
 
 // selectAnycastTarget selects a target from anycast groups.
 func (lb *LoadBalancer) selectAnycastTarget() (*Target, error) {
-	return lb.selectAnycastTargetExcluding("")
+	return lb.selectAnycastTargetExcluding()
 }
 
-// selectAnycastTargetExcluding is selectAnycastTarget skipping the backend at
-// address exclude (when non-empty).
-func (lb *LoadBalancer) selectAnycastTargetExcluding(exclude string) (*Target, error) {
-	// Get a list of any healthy anycast group
+// selectAnycastTargetExcluding is selectAnycastTarget skipping the backends
+// at the excluded addresses.
+func (lb *LoadBalancer) selectAnycastTargetExcluding(exclude ...string) (*Target, error) {
+	// Take the first group that offers a healthy backend. The exclusion is
+	// applied per group: a group whose only healthy backend is excluded must
+	// not hide a healthy backend in another group (F922).
 	var selectedGroup *AnycastGroup
+	var backend *AnycastBackend
 
 	for _, group := range lb.anycastGroups {
 		if group == nil {
 			continue
 		}
-		total, healthy := group.Stats()
-		if healthy > 0 {
-			selectedGroup = group
+		candidate := group.selectBackendExcluding(lb.topology.Region, lb.topology.Zone, exclude...)
+		if candidate == nil {
+			continue
+		}
+		healthy := candidate.IsHealthy()
+		if backend == nil || healthy {
+			selectedGroup, backend = group, candidate
+		}
+		if healthy {
 			break
 		}
-		// Track if all groups are unhealthy
-		if selectedGroup == nil && total > 0 {
-			selectedGroup = group // Fallback
-		}
 	}
 
-	if selectedGroup == nil {
-		return nil, fmt.Errorf("no anycast groups available")
-	}
-
-	// Select backend from the group
-	backend := selectedGroup.selectBackendExcluding(lb.topology.Region, lb.topology.Zone, exclude)
 	if backend == nil {
-		return nil, fmt.Errorf("no healthy backends in anycast group %s", selectedGroup.AnycastIP)
+		return nil, fmt.Errorf("no anycast backends available")
 	}
 
 	return &Target{
@@ -493,12 +494,12 @@ func (lb *LoadBalancer) selectAnycastTargetExcluding(exclude string) (*Target, e
 
 // selectStandaloneTarget selects a target from standalone servers.
 func (lb *LoadBalancer) selectStandaloneTarget() (*Target, error) {
-	return lb.selectStandaloneTargetExcluding("")
+	return lb.selectStandaloneTargetExcluding()
 }
 
 // selectStandaloneTargetExcluding is selectStandaloneTarget skipping the
-// server at address exclude (when non-empty).
-func (lb *LoadBalancer) selectStandaloneTargetExcluding(exclude string) (*Target, error) {
+// servers at the excluded addresses.
+func (lb *LoadBalancer) selectStandaloneTargetExcluding(exclude ...string) (*Target, error) {
 	if len(lb.servers) == 0 {
 		return nil, fmt.Errorf("no upstream servers available")
 	}
@@ -506,15 +507,15 @@ func (lb *LoadBalancer) selectStandaloneTargetExcluding(exclude string) (*Target
 	// The selectors read only lb.servers, so a view over the remaining
 	// servers applies the strategy without the excluded one.
 	view := lb
-	if exclude != "" {
+	if len(exclude) > 0 {
 		remaining := make([]*Server, 0, len(lb.servers))
 		for _, s := range lb.servers {
-			if s != nil && s.Address != exclude {
+			if s != nil && !slices.Contains(exclude, s.Address) {
 				remaining = append(remaining, s)
 			}
 		}
 		if len(remaining) == 0 {
-			return nil, fmt.Errorf("no upstream servers available besides %s", exclude)
+			return nil, fmt.Errorf("no upstream servers available besides %s", strings.Join(exclude, ", "))
 		}
 		view = &LoadBalancer{servers: remaining}
 	}
@@ -654,67 +655,30 @@ func firstServer(servers []*Server, start int) *Server {
 // Counting failures here as well double-counted every one of them, because each
 // error below propagates straight back into Query.
 func (lb *LoadBalancer) queryWithFailover(target *Target, msg *protocol.Message) (*protocol.Message, error) {
-	cb := lb.getOrCreateCircuitBreaker(target.Address)
-
-	// Check circuit breaker before attempting request
-	if !cb.shouldAllow() {
-		return nil, fmt.Errorf("circuit breaker open for %s", target.Address)
-	}
-
-	// Try UDP first
-	resp, err := lb.queryUDP(target.Address, msg)
+	resp, err := lb.queryTarget(target, msg)
 	if err == nil {
-		cb.recordSuccess()
-		// Drive anycast backend health state machine from real traffic,
-		// mirroring the standalone server pattern. Without this, the anycast
-		// health machine is only driven by checkHealth() and real client queries
-		// contribute nothing — a backend can stay unhealthy indefinitely.
-		if target.Type == "anycast" && target.Backend != nil {
-			target.Backend.markSuccess(0) // query path doesn't measure latency
-		}
 		return resp, nil
-	}
-	if resp != nil {
-		resp.Release()
-		resp = nil
-	}
-
-	// If UDP fails or truncates, try TCP
-	util.Warnf("loadbalancer UDP query failed for %s: %v, trying TCP", target.Address, err)
-	resp, err = lb.queryTCP(target.Address, msg)
-	if err == nil {
-		cb.recordSuccess()
-		if target.Type == "anycast" && target.Backend != nil {
-			target.Backend.markSuccess(0) // query path doesn't measure latency
-		}
-		return resp, nil
-	}
-
-	// Record failure for circuit breaker
-	cb.recordFailure()
-
-	// Mark target as failed
-	if target.Type == "standalone" && target.Server != nil {
-		target.Server.markFailure()
-	}
-	// Mark anycast backend as failed, mirroring the standalone server pattern.
-	if target.Type == "anycast" && target.Backend != nil {
-		target.Backend.markFailure()
 	}
 
 	// Try failover to another target
 	atomic.AddUint64(&lb.failoverCount, 1)
 
-	// Select a different target
-	failoverTarget, selectErr := lb.selectTargetExcluding(target.Address)
-	if selectErr != nil || failoverTarget.Address == target.Address {
-		return nil, fmt.Errorf("query failed and no failover available: %w", err)
-	}
-
-	// Check circuit breaker for failover target
-	failoverCB := lb.getOrCreateCircuitBreaker(failoverTarget.Address)
-	if !failoverCB.shouldAllow() {
-		return nil, fmt.Errorf("circuit breaker open for failover target %s", failoverTarget.Address)
+	// Select a different target, passing over those whose circuit breaker is
+	// open: another one may still answer (F921).
+	tried := []string{target.Address}
+	var failoverTarget *Target
+	var failoverCB *circuitBreaker
+	for {
+		candidate, selectErr := lb.selectTargetExcluding(tried...)
+		if selectErr != nil || slices.Contains(tried, candidate.Address) {
+			return nil, fmt.Errorf("query failed and no failover available: %w", err)
+		}
+		failoverCB = lb.getOrCreateCircuitBreaker(candidate.Address)
+		if failoverCB.shouldAllow() {
+			failoverTarget = candidate
+			break
+		}
+		tried = append(tried, candidate.Address)
 	}
 
 	// Note: No blocking sleep here - we fail fast to the failover target
@@ -738,6 +702,48 @@ func (lb *LoadBalancer) queryWithFailover(target *Target, msg *protocol.Message)
 
 	failoverCB.recordSuccess()
 	return resp, nil
+}
+
+// queryTarget sends the query to the selected target, UDP first and then TCP,
+// and records the outcome in its circuit breaker and health state. With the
+// breaker open nothing is sent and nothing is recorded.
+func (lb *LoadBalancer) queryTarget(target *Target, msg *protocol.Message) (*protocol.Message, error) {
+	cb := lb.getOrCreateCircuitBreaker(target.Address)
+	if !cb.shouldAllow() {
+		return nil, fmt.Errorf("circuit breaker open for %s", target.Address)
+	}
+
+	// Try UDP first
+	resp, err := lb.queryUDP(target.Address, msg)
+	if err != nil {
+		if resp != nil {
+			resp.Release()
+		}
+		// If UDP fails or truncates, try TCP
+		util.Warnf("loadbalancer UDP query failed for %s: %v, trying TCP", target.Address, err)
+		resp, err = lb.queryTCP(target.Address, msg)
+	}
+	if err == nil {
+		cb.recordSuccess()
+		// Drive anycast backend health state machine from real traffic,
+		// mirroring the standalone server pattern. Without this, the anycast
+		// health machine is only driven by checkHealth() and real client queries
+		// contribute nothing — a backend can stay unhealthy indefinitely.
+		if target.Type == "anycast" && target.Backend != nil {
+			target.Backend.markSuccess(0) // query path doesn't measure latency
+		}
+		return resp, nil
+	}
+
+	cb.recordFailure()
+	if target.Type == "standalone" && target.Server != nil {
+		target.Server.markFailure()
+	}
+	// Mark anycast backend as failed, mirroring the standalone server pattern.
+	if target.Type == "anycast" && target.Backend != nil {
+		target.Backend.markFailure()
+	}
+	return nil, err
 }
 
 // queryUDP sends a query via UDP.

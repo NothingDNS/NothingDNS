@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -213,12 +214,12 @@ func (g *AnycastGroup) GetActiveBackend() *AnycastBackend {
 
 // SelectBackend selects a backend based on health, region, and weight.
 func (g *AnycastGroup) SelectBackend(preferredRegion, preferredZone string) *AnycastBackend {
-	return g.selectBackendExcluding(preferredRegion, preferredZone, "")
+	return g.selectBackendExcluding(preferredRegion, preferredZone)
 }
 
-// selectBackendExcluding is SelectBackend skipping the backend whose address
-// is exclude (when non-empty).
-func (g *AnycastGroup) selectBackendExcluding(preferredRegion, preferredZone, exclude string) *AnycastBackend {
+// selectBackendExcluding is SelectBackend skipping the backends at the
+// excluded addresses.
+func (g *AnycastGroup) selectBackendExcluding(preferredRegion, preferredZone string, exclude ...string) *AnycastBackend {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
@@ -229,7 +230,7 @@ func (g *AnycastGroup) selectBackendExcluding(preferredRegion, preferredZone, ex
 	// First, try to find a healthy backend in the preferred region and zone
 	if preferredRegion != "" {
 		for _, b := range g.Backends {
-			if b == nil || (exclude != "" && b.Address() == exclude) {
+			if b == nil || slices.Contains(exclude, b.Address()) {
 				continue
 			}
 			if b.IsHealthy() && b.Region == preferredRegion {
@@ -250,10 +251,10 @@ func (g *AnycastGroup) selectBackendExcluding(preferredRegion, preferredZone, ex
 	// Get all healthy backends
 	var healthy []*AnycastBackend
 	candidates := g.Backends
-	if exclude != "" {
+	if len(exclude) > 0 {
 		candidates = make([]*AnycastBackend, 0, len(g.Backends))
 		for _, b := range g.Backends {
-			if b != nil && b.Address() != exclude {
+			if b != nil && !slices.Contains(exclude, b.Address()) {
 				candidates = append(candidates, b)
 			}
 		}
