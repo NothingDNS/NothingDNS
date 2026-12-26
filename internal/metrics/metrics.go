@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -75,7 +76,11 @@ type MetricsCollector struct {
 	historyQueries     []uint64
 	historyCacheHits   []uint64
 	historyCacheMisses []uint64
-	historyUpstreamMs  []int64 // average upstream latency in ms per minute
+	historyUpstreamMs  []int64 // average query latency in ms per minute
+
+	// Latency totals at the previous snapshot, to average each minute alone.
+	historyLatencyNs    uint64
+	historyLatencyCount uint64
 }
 
 // latencyHistogram implements a fixed-bucket histogram without external dependencies.
@@ -263,7 +268,9 @@ func (m *MetricsCollector) recordHistorySnapshot() {
 	m.historyCacheHits[idx] = atomic.LoadUint64(&m.cacheHits)
 	m.historyCacheMisses[idx] = atomic.LoadUint64(&m.cacheMisses)
 
-	// Average latency across all recorded query observations.
+	// Average latency of the queries answered since the previous snapshot. The
+	// histograms are cumulative: their overall mean barely moves on a server
+	// that has been up for a while (F927).
 	m.latencyMu.RLock()
 	var totalLatency uint64
 	var totalCount uint64
@@ -273,11 +280,11 @@ func (m *MetricsCollector) recordHistorySnapshot() {
 	}
 	m.latencyMu.RUnlock()
 
-	if totalCount > 0 {
-		m.historyUpstreamMs[idx] = int64(totalLatency / totalCount / 1e6)
-	} else {
-		m.historyUpstreamMs[idx] = 0
+	m.historyUpstreamMs[idx] = 0
+	if n := totalCount - m.historyLatencyCount; n > 0 {
+		m.historyUpstreamMs[idx] = int64((totalLatency - m.historyLatencyNs) / n / 1e6)
 	}
+	m.historyLatencyNs, m.historyLatencyCount = totalLatency, totalCount
 
 	m.historyIndex++
 	if m.historyCount < m.historySize {
@@ -531,10 +538,18 @@ func constantTimeTokenEqual(got, want string) bool {
 	return subtle.ConstantTimeCompare(gotDigest[:], wantDigest[:]) == 1
 }
 
-// handleMetrics serves Prometheus-format metrics.
-func (m *MetricsCollector) handleMetrics(w http.ResponseWriter, r *http.Request) {
+// handleMetrics serves Prometheus-format metrics. The text is rendered in full
+// before any of it is sent: rendering holds locks that every query takes, and
+// writing to a scraper that reads slowly can block (F928).
+func (m *MetricsCollector) handleMetrics(w http.ResponseWriter, _ *http.Request) {
+	var buf bytes.Buffer
+	m.render(&buf)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	_, _ = w.Write(buf.Bytes())
+}
 
+// render writes all metrics in the Prometheus text format.
+func (m *MetricsCollector) render(w *bytes.Buffer) {
 	// Uptime
 	uptime := nonNegativeDurationSince(m.startTime, time.Now()).Seconds()
 	fmt.Fprintf(w, "# HELP nothingdns_server_uptime_seconds Server uptime in seconds\n")
@@ -601,13 +616,15 @@ func (m *MetricsCollector) handleMetrics(w http.ResponseWriter, r *http.Request)
 	fmt.Fprintf(w, "# TYPE nothingdns_query_duration_seconds histogram\n")
 	m.latencyMu.RLock()
 	for qtype, h := range m.latencyHists {
-		count := atomic.LoadUint64(&h.totalCount)
-		sum := atomic.LoadUint64(&h.sumNs)
 		cumulative := uint64(0)
 		for i, label := range latencyLabels {
 			cumulative += atomic.LoadUint64(&h.bucketCounts[i])
 			fmt.Fprintf(w, "nothingdns_query_duration_seconds_bucket{type=\"%s\",le=\"%s\"} %d\n", qtype, label, cumulative)
 		}
+		// Read after the buckets: a query is added to the count before its
+		// bucket, so +Inf is never below another bucket.
+		count := atomic.LoadUint64(&h.totalCount)
+		sum := atomic.LoadUint64(&h.sumNs)
 		fmt.Fprintf(w, "nothingdns_query_duration_seconds_bucket{type=\"%s\",le=\"+Inf\"} %d\n", qtype, count)
 		fmt.Fprintf(w, "nothingdns_query_duration_seconds_sum{type=\"%s\"} %.6f\n", qtype, float64(sum)/1e9)
 		fmt.Fprintf(w, "nothingdns_query_duration_seconds_count{type=\"%s\"} %d\n", qtype, count)

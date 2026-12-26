@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A dead failover target kept counting as healthy** (`upstream.anycast_groups` only): a failed query on the target that was failed over to was recorded in its circuit breaker but not in its health state, so it stayed eligible until health checks noticed. Both are now updated, as for the target tried first.
 - **`nothingdns_responses_total` missed many responses**: queries refused by the ACL or the rate limiter, answers from the blocklist or an RPZ rule, and malformed queries were answered but not counted, and a cached answer that was then blocked counted as NOERROR. Every response is now counted once, with the RCODE that was sent. Totals rise accordingly, and alerts on the SERVFAIL share (such as the Helm chart's) see a larger, correct denominator.
 - **`nothingdns_upstream_queries_total` credited every query to the first configured server**: the `server` label now names the server or anycast backend that was asked (it was the anycast IP before), and prefetches, DNSSEC lookups and failovers are counted too.
+- **Metrics history latency was the average since start**: `latency_ms` in `GET /api/v1/metrics/history`, and the upstream latency on the dashboard, barely moved on a server that had been up for a while. Each sample now averages the queries of its own minute.
+- **A slow metrics scraper could hold up queries**: the exporter sent its output while holding a lock every query needs. It now renders the text first. A scrape taken under load can also no longer report a histogram bucket above `+Inf`.
 
 ## [1.5.0] — 2026-12-05
 
