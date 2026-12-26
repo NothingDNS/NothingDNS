@@ -216,17 +216,25 @@ func TestDigQueryTCP_BodyTruncated(t *testing.T) {
 func TestCmdDig_TCRetryOverTCP(t *testing.T) {
 	// Bind UDP first, then TCP on the same port number (UDP and TCP port
 	// spaces are independent).
-	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen udp: %v", err)
+	// Another process may hold the TCP port of that number: try a few.
+	var udpConn net.PacketConn
+	var ln net.Listener
+	var udpPort int
+	for attempt := 0; ln == nil; attempt++ {
+		var err error
+		if udpConn, err = net.ListenPacket("udp", "127.0.0.1:0"); err != nil {
+			t.Fatalf("listen udp: %v", err)
+		}
+		udpPort = udpConn.LocalAddr().(*net.UDPAddr).Port
+		if ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", udpPort)); err != nil {
+			udpConn.Close()
+			ln = nil
+			if attempt == 20 {
+				t.Fatalf("listen tcp on udp port: %v", err)
+			}
+		}
 	}
 	t.Cleanup(func() { udpConn.Close() })
-	udpPort := udpConn.LocalAddr().(*net.UDPAddr).Port
-
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", udpPort))
-	if err != nil {
-		t.Fatalf("listen tcp on udp port: %v", err)
-	}
 	t.Cleanup(func() { ln.Close() })
 
 	// UDP side: always answer TC=1 with no answer records.
