@@ -1134,7 +1134,7 @@ func transferStage(h *integratedHandler) Stage {
 				sendError(q.currentWriter, q.msg, protocol.RcodeRefused)
 				return true, nil
 			}
-			h.handleAXFR(q.currentWriter, q.msg, q.q)
+			h.handleAXFR(q.currentWriter, q.msg, q.q, q.reqID)
 			return true, nil
 		}
 		if q.qtype == protocol.TypeIXFR {
@@ -1142,7 +1142,7 @@ func transferStage(h *integratedHandler) Stage {
 				sendError(q.currentWriter, q.msg, protocol.RcodeRefused)
 				return true, nil
 			}
-			h.handleIXFR(q.currentWriter, q.msg, q.q)
+			h.handleIXFR(q.currentWriter, q.msg, q.q, q.reqID)
 			return true, nil
 		}
 		if transfer.IsNOTIFYRequest(q.msg) {
@@ -1150,7 +1150,7 @@ func transferStage(h *integratedHandler) Stage {
 				sendError(q.currentWriter, q.msg, protocol.RcodeRefused)
 				return true, nil
 			}
-			h.handleNOTIFY(q.currentWriter, q.msg, q.q)
+			h.handleNOTIFY(q.currentWriter, q.msg, q.q, q.reqID)
 			return true, nil
 		}
 		if transfer.IsUpdateRequest(q.msg) {
@@ -1158,7 +1158,7 @@ func transferStage(h *integratedHandler) Stage {
 				sendError(q.currentWriter, q.msg, protocol.RcodeRefused)
 				return true, nil
 			}
-			h.handleUPDATE(q.currentWriter, q.msg, q.q)
+			h.handleUPDATE(q.currentWriter, q.msg, q.q, q.reqID)
 			return true, nil
 		}
 		return false, nil

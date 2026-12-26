@@ -6124,7 +6124,7 @@ func TestHandleAXFR_UDP(t *testing.T) {
 	h := newTestHandler()
 	w := newCaptureWriter("10.0.0.1", "udp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6139,7 +6139,7 @@ func TestHandleAXFR_TCP_Unauthorized(t *testing.T) {
 	h.transfer.AXFRServer = transfer.NewAXFRServer(zones)
 	w := newCaptureWriter("10.0.0.1", "tcp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6152,7 +6152,7 @@ func TestHandleIXFR_UDP(t *testing.T) {
 	h := newTestHandler()
 	w := newCaptureWriter("10.0.0.1", "udp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeIXFR, QClass: protocol.ClassIN}
-	h.handleIXFR(w, newTestQuery(t, "example.com.", protocol.TypeIXFR), q)
+	h.handleIXFR(w, newTestQuery(t, "example.com.", protocol.TypeIXFR), q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6183,7 +6183,7 @@ func TestHandleIXFR_TCP_FallbackToAXFR(t *testing.T) {
 		TTL:   300,
 		Data:  &protocol.RDataSOA{Serial: 1, MName: mustParseName(t, "ns1.example.com."), RName: mustParseName(t, "admin.example.com.")},
 	}}
-	h.handleIXFR(w, msg, q)
+	h.handleIXFR(w, msg, q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6199,7 +6199,7 @@ func TestHandleNOTIFY_Refused(t *testing.T) {
 	h.transfer.NotifyHandler = transfer.NewNOTIFYSlaveHandler(zones)
 	w := newCaptureWriter("10.0.0.1", "udp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeSOA, QClass: protocol.ClassIN}
-	h.handleNOTIFY(w, newTestQuery(t, "example.com.", protocol.TypeSOA), q)
+	h.handleNOTIFY(w, newTestQuery(t, "example.com.", protocol.TypeSOA), q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6214,7 +6214,7 @@ func TestHandleUPDATE_Error(t *testing.T) {
 	h.transfer.DDNSHandler = transfer.NewDynamicDNSHandler(zones)
 	w := newCaptureWriter("10.0.0.1", "udp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeSOA, QClass: protocol.ClassIN}
-	h.handleUPDATE(w, newTestQuery(t, "example.com.", protocol.TypeSOA), q)
+	h.handleUPDATE(w, newTestQuery(t, "example.com.", protocol.TypeSOA), q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6381,7 +6381,7 @@ func TestHandleAXFR_TCP_Success(t *testing.T) {
 
 	w := newCaptureWriter("10.0.0.1", "tcp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 
 	if w.msg == nil {
 		t.Fatal("expected response")
@@ -6399,7 +6399,7 @@ func TestHandleUPDATE_WrongOpcode(t *testing.T) {
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeSOA, QClass: protocol.ClassIN}
 	msg := newTestQuery(t, "example.com.", protocol.TypeSOA)
 	// Wrong opcode
-	h.handleUPDATE(w, msg, q)
+	h.handleUPDATE(w, msg, q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6416,7 +6416,7 @@ func TestHandleUPDATE_NoZone(t *testing.T) {
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeSOA, QClass: protocol.ClassIN}
 	msg := newTestQuery(t, "example.com.", protocol.TypeSOA)
 	msg.Header.Flags.Opcode = protocol.OpcodeUpdate
-	h.handleUPDATE(w, msg, q)
+	h.handleUPDATE(w, msg, q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -6628,7 +6628,7 @@ func TestHandleIXFR_TCP_SerialCurrent(t *testing.T) {
 		TTL:   300,
 		Data:  &protocol.RDataSOA{Serial: 5, MName: mustParseName(t, "ns1.example.com."), RName: mustParseName(t, "admin.example.com.")},
 	}}
-	h.handleIXFR(w, msg, q)
+	h.handleIXFR(w, msg, q, "test-req")
 
 	if w.msg == nil {
 		t.Fatal("expected response")
@@ -6666,7 +6666,7 @@ func TestHandleIXFR_TCP_Incremental(t *testing.T) {
 		TTL:   300,
 		Data:  &protocol.RDataSOA{Serial: 3, MName: mustParseName(t, "ns1.example.com."), RName: mustParseName(t, "admin.example.com.")},
 	}}
-	h.handleIXFR(w, msg, q)
+	h.handleIXFR(w, msg, q, "test-req")
 
 	if w.msg == nil {
 		t.Fatal("expected response")
@@ -6729,7 +6729,7 @@ func TestHandleUPDATE_Success(t *testing.T) {
 
 	w := newCaptureWriter("127.0.0.1", "udp")
 	q := &protocol.Question{Name: name, QType: protocol.TypeSOA, QClass: protocol.ClassIN}
-	h.handleUPDATE(w, req, q)
+	h.handleUPDATE(w, req, q, "test-req")
 
 	if w.msg == nil {
 		t.Fatal("expected response")
@@ -7307,7 +7307,7 @@ func TestHandleAXFR_WriteError(t *testing.T) {
 
 	w := &errorWriter{client: &server.ClientInfo{Addr: &net.UDPAddr{IP: net.ParseIP("10.0.0.1"), Port: 12345}, Protocol: "tcp"}}
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 }
 
 // --- Batch 10: More coverage tests ---
@@ -7621,7 +7621,7 @@ func TestHandleNOTIFY_WriteError(t *testing.T) {
 
 	w := &errorWriter{client: &server.ClientInfo{Addr: &net.UDPAddr{IP: net.ParseIP("10.0.0.1"), Port: 12345}, Protocol: "udp"}}
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeSOA, QClass: protocol.ClassIN}
-	h.handleNOTIFY(w, newTestQuery(t, "example.com.", protocol.TypeSOA), q)
+	h.handleNOTIFY(w, newTestQuery(t, "example.com.", protocol.TypeSOA), q, "test-req")
 }
 
 func TestProcessUpdateEvents_IXFRJournal(t *testing.T) {
@@ -8176,7 +8176,7 @@ func TestHandleAXFR_Success_Audit(t *testing.T) {
 
 	w := newCaptureWriter("10.0.0.1", "tcp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -8201,7 +8201,7 @@ func TestHandleAXFR_WriteError_Audit(t *testing.T) {
 
 	w := &errorWriter{client: &server.ClientInfo{Addr: &net.UDPAddr{IP: net.ParseIP("10.0.0.1")}, Protocol: "tcp"}}
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 	// write error should be silently handled
 }
 
@@ -8231,7 +8231,7 @@ func TestHandleIXFR_Success_Audit(t *testing.T) {
 		TTL:   300,
 		Data:  &protocol.RDataSOA{Serial: 1, MName: mustParseName(t, "ns1.example.com."), RName: mustParseName(t, "admin.example.com.")},
 	}}
-	h.handleIXFR(w, msg, q)
+	h.handleIXFR(w, msg, q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -8264,7 +8264,7 @@ func TestHandleIXFR_WriteError_Audit(t *testing.T) {
 		TTL:   300,
 		Data:  &protocol.RDataSOA{Serial: 1, MName: mustParseName(t, "ns1.example.com."), RName: mustParseName(t, "admin.example.com.")},
 	}}
-	h.handleIXFR(w, msg, q)
+	h.handleIXFR(w, msg, q, "test-req")
 }
 
 func TestHandleNOTIFY_Error_Audit(t *testing.T) {
@@ -8281,7 +8281,7 @@ func TestHandleNOTIFY_Error_Audit(t *testing.T) {
 		Questions: []*protocol.Question{}, // zero questions -> error
 	}
 	q, _ := protocol.NewQuestion("example.com.", protocol.TypeSOA, protocol.ClassIN)
-	h.handleNOTIFY(w, msg, q)
+	h.handleNOTIFY(w, msg, q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -8300,7 +8300,7 @@ func TestHandleUPDATE_Failure_Audit(t *testing.T) {
 	w := newCaptureWriter("10.0.0.1", "udp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeSOA, QClass: protocol.ClassIN}
 	msg := newTestQuery(t, "example.com.", protocol.TypeSOA) // OpcodeQuery by default
-	h.handleUPDATE(w, msg, q)
+	h.handleUPDATE(w, msg, q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -10466,7 +10466,7 @@ func TestHandleAXFR_Unauthorized(t *testing.T) {
 
 	w := newCaptureWriter("10.0.0.1", "tcp")
 	q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+	h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -10497,7 +10497,7 @@ func TestHandleIXFR_Unauthorized(t *testing.T) {
 		TTL:   300,
 		Data:  &protocol.RDataSOA{Serial: 1, MName: mustParseName(t, "ns1.example.com."), RName: mustParseName(t, "admin.example.com.")},
 	}}
-	h.handleIXFR(w, msg, q)
+	h.handleIXFR(w, msg, q, "test-req")
 	// Should fall back to AXFR or refuse
 }
 
@@ -10531,7 +10531,7 @@ func TestHandleNOTIFY_SlaveOK(t *testing.T) {
 	}}
 
 	w := newCaptureWriter("10.0.0.1", "udp")
-	h.handleNOTIFY(w, msg, msg.Questions[0])
+	h.handleNOTIFY(w, msg, msg.Questions[0], "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}
@@ -10551,7 +10551,7 @@ func TestHandleUPDATE_Refused(t *testing.T) {
 		Header:    protocol.Header{ID: 1, Flags: protocol.Flags{Opcode: protocol.OpcodeUpdate}},
 		Questions: []*protocol.Question{q},
 	}
-	h.handleUPDATE(w, msg, q)
+	h.handleUPDATE(w, msg, q, "test-req")
 	if w.msg == nil {
 		t.Fatal("expected response")
 	}

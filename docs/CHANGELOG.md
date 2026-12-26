@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The query log recorded failed reloads as complete**: a reload that failed, by SIGHUP or through the API, was logged as `action=reload.complete` with an `error=` field. It is now `action=reload.failed`, still with the error. Update any search that relied on the old text.
 - **Entries missing from the query log went unnoticed**: when the disk was full or the log could not keep up, entries were lost and nothing said so. The server log now gets a warning with the number of missing entries, at most once a minute and at shutdown.
 - **A full disk could merge two query log entries**: when a write stopped partway, the next entry continued on the same line. It now starts on its own line.
+- **A dynamic update could be served but not saved**: when the response to the first UPDATE after a start or reload could not be sent (the client had reset its connection), the change was applied in memory but not written to disk or to the IXFR journal until a later UPDATE. A restart before that lost it. Raft clusters were not affected.
+- **Query log entries of one request had different `req=` values**: the entries of a transfer, NOTIFY or UPDATE now carry the same value as the query entry of that request, and so do the matching server log lines.
 
 ### Deprecated
 

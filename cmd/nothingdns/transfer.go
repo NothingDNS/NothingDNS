@@ -17,16 +17,14 @@ import (
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/server"
 	"github.com/nothingdns/nothingdns/internal/transfer"
-	"github.com/nothingdns/nothingdns/internal/util"
 	"github.com/nothingdns/nothingdns/internal/zone"
 )
 
 // handleAXFR handles zone transfer (AXFR) requests.
 // AXFR must use a stream transport: plain TCP (RFC 5936 §4.1) or DNS over
 // TLS, which carries zone transfers over TLS per RFC 9103.
-func (h *integratedHandler) handleAXFR(w server.ResponseWriter, r *protocol.Message, q *protocol.Question) {
+func (h *integratedHandler) handleAXFR(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, reqID string) {
 	clientInfo := w.ClientInfo()
-	reqID := util.GenerateRequestID()
 
 	if !isZoneTransferStreamProtocol(clientInfo.Protocol) {
 		h.logger.Warnf("[%s] AXFR request over non-stream transport from %s - refusing", reqID, clientInfo.String())
@@ -117,9 +115,8 @@ func (h *integratedHandler) handleAXFR(w server.ResponseWriter, r *protocol.Mess
 
 // handleIXFR handles incremental zone transfer (IXFR) requests.
 // IXFR has the same stream-transport requirement as AXFR.
-func (h *integratedHandler) handleIXFR(w server.ResponseWriter, r *protocol.Message, q *protocol.Question) {
+func (h *integratedHandler) handleIXFR(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, reqID string) {
 	clientInfo := w.ClientInfo()
-	reqID := util.GenerateRequestID()
 
 	if !isZoneTransferStreamProtocol(clientInfo.Protocol) {
 		h.logger.Warnf("[%s] IXFR request over non-stream transport from %s - refusing", reqID, clientInfo.String())
@@ -156,7 +153,7 @@ func (h *integratedHandler) handleIXFR(w server.ResponseWriter, r *protocol.Mess
 		// Check if the error indicates AXFR fallback is needed
 		if errors.Is(err, transfer.ErrNoJournal) || errors.Is(err, transfer.ErrSerialNotInRange) {
 			h.logger.Infof("[%s] Falling back to AXFR for %s", reqID, qname)
-			h.handleAXFR(w, r, q)
+			h.handleAXFR(w, r, q, reqID)
 			return
 		}
 		if h.auditLogger != nil {
@@ -440,8 +437,7 @@ func applyResponseWriterRewrites(w server.ResponseWriter, msg *protocol.Message)
 
 // handleNOTIFY handles NOTIFY requests from master servers (RFC 1996).
 // NOTIFY informs slave servers that a zone has changed and should be refreshed.
-func (h *integratedHandler) handleNOTIFY(w server.ResponseWriter, r *protocol.Message, q *protocol.Question) {
-	reqID := util.GenerateRequestID()
+func (h *integratedHandler) handleNOTIFY(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, reqID string) {
 	clientInfo := w.ClientInfo()
 	clientIP := clientInfo.IP()
 	cipStr := "-"
@@ -600,8 +596,7 @@ func (h *integratedHandler) processNotifyEvents() {
 
 // handleUPDATE handles Dynamic DNS UPDATE requests (RFC 2136).
 // UPDATE allows authenticated clients to dynamically modify DNS records.
-func (h *integratedHandler) handleUPDATE(w server.ResponseWriter, r *protocol.Message, q *protocol.Question) {
-	reqID := util.GenerateRequestID()
+func (h *integratedHandler) handleUPDATE(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, reqID string) {
 	clientInfo := w.ClientInfo()
 	clientIP := clientInfo.IP()
 	cipStr := "-"
@@ -657,6 +652,12 @@ func (h *integratedHandler) handleUPDATE(w server.ResponseWriter, r *protocol.Me
 			unlock()
 			return h.commitUpdateViaRaft(z, req)
 		}
+	} else {
+		// Listen for this handler's update events (once per handler; a
+		// reload replaces it, F583) before it can apply anything: the change
+		// must be journaled and persisted even if the response cannot be
+		// signed or sent (F944).
+		h.ensureUpdateConsumer(ddns)
 	}
 	resp, tsigKey, err := ddns.HandleUpdateRequest(r, clientIP, commit)
 	unlock()
@@ -705,12 +706,6 @@ func (h *integratedHandler) handleUPDATE(w server.ResponseWriter, r *protocol.Me
 			Action:    action,
 			Rcode:     fmt.Sprintf("%d", resp.Header.Flags.RCODE),
 		})
-	}
-
-	// Start a goroutine to listen for this DDNS handler's update events
-	// (once per handler; a reload replaces the handler, F583).
-	if !raftMode {
-		h.ensureUpdateConsumer(ddns)
 	}
 }
 

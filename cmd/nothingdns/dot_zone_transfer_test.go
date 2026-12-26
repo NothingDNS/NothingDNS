@@ -27,7 +27,7 @@ func TestDoTZoneTransfersUseStreamPath(t *testing.T) {
 		h := newDoTTransferTestHandler()
 		w := newCaptureWriter("10.0.0.1", "dot")
 		q := &protocol.Question{Name: mustParseName(t, "example.com."), QType: protocol.TypeAXFR, QClass: protocol.ClassIN}
-		h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q)
+		h.handleAXFR(w, newTestQuery(t, "example.com.", protocol.TypeAXFR), q, "test-req")
 		if w.msg == nil || w.msg.Header.Flags.RCODE != protocol.RcodeSuccess {
 			t.Fatalf("authorized DoT AXFR failed: %#v", w.msg)
 		}
@@ -42,7 +42,7 @@ func TestDoTZoneTransfersUseStreamPath(t *testing.T) {
 			Name: mustParseName(t, "example.com."), Type: protocol.TypeSOA, Class: protocol.ClassIN, TTL: 300,
 			Data: &protocol.RDataSOA{Serial: 1, MName: mustParseName(t, "ns1.example.com."), RName: mustParseName(t, "admin.example.com.")},
 		}}
-		h.handleIXFR(w, msg, q)
+		h.handleIXFR(w, msg, q, "test-req")
 		if w.msg == nil || w.msg.Header.Flags.RCODE != protocol.RcodeSuccess {
 			t.Fatalf("authorized DoT IXFR failed: %#v", w.msg)
 		}
