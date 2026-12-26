@@ -532,7 +532,8 @@ tracing:
   # W3C Trace Context (traceparent) so requests join upstream traces.
   enabled: false
 
-  # Trace verbosity: none | basic | detailed | verbose
+  # none turns tracing off. basic, detailed and verbose currently record the
+  # same spans.
   level: basic
 
   # Fraction of traces kept (0.0-1.0). Uses the OpenTelemetry SDK's

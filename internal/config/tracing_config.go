@@ -3,7 +3,9 @@ package config
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
+	"strings"
 )
 
 // TracingConfig contains distributed tracing settings. When Enabled and an
@@ -22,6 +24,23 @@ type TracingConfig struct {
 
 	// Endpoint is the OTLP collector endpoint, e.g. http://localhost:4318
 	Endpoint string `yaml:"endpoint"`
+}
+
+// validateTracing rejects an endpoint the OTLP/HTTP exporter cannot use. The
+// SDK does not refuse one: it exports to localhost:4318 instead (F934).
+func (c *Config) validateTracing() []string {
+	endpoint := c.Tracing.Endpoint
+	if !c.Tracing.Enabled || endpoint == "" {
+		return nil
+	}
+	if !strings.Contains(endpoint, "://") {
+		endpoint = "http://" + endpoint // as otel.NewTracer reads it
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return []string{fmt.Sprintf("tracing: endpoint %q must be an http:// or https:// URL (OTLP/HTTP, e.g. http://localhost:4318)", c.Tracing.Endpoint)}
+	}
+	return nil
 }
 
 func unmarshalTracing(node *Node, cfg *TracingConfig) error {

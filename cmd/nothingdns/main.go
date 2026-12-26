@@ -780,7 +780,9 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 	// enabled, spans are exported over OTLP/HTTP to cfg.Tracing.Endpoint
 	// (or OTEL_EXPORTER_OTLP_* env vars) with W3C TraceContext propagation.
 	var tracer *otel.Tracer
-	if cfg.Tracing.Enabled {
+	if cfg.Tracing.Enabled && cfg.Tracing.Level == "none" {
+		logger.Info("Tracing is off: tracing.level is none")
+	} else if cfg.Tracing.Enabled {
 		level := otel.LevelBasic
 		if err := level.UnmarshalText([]byte(cfg.Tracing.Level)); err != nil {
 			logger.Warnf("Invalid tracing level %q, defaulting to basic", cfg.Tracing.Level)
@@ -844,9 +846,9 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 	// Initialize IDNA validator if enabled (RFC 5891)
 	idnaEnabled := cfg.IDNA.Enabled
 	logIDNASettings(cfg.IDNA, logger)
+	logIgnoredUpstreamSettings(cfg.Upstream, logger)
 
 	// Create DNS handler (needed for API server DoH support)
-	logIgnoredUpstreamSettings(cfg.Upstream, logger)
 	handler := &integratedHandler{
 		config:        cfg,
 		logger:        logger,
@@ -1219,14 +1221,6 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 					d.Close()
 				}
 
-				// Flush and shut down the OpenTelemetry tracer provider so
-				// batched spans reach the collector before exit.
-				if tracer != nil {
-					if err := tracer.Shutdown(context.Background()); err != nil {
-						logger.Warnf("Failed to shut down tracer cleanly: %v", err)
-					}
-				}
-
 				// Stop mDNS responder
 				if mdnsResponder != nil {
 					mdnsResponder.Stop()
@@ -1254,6 +1248,10 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 				if auditLogger != nil {
 					auditLogger.Close()
 				}
+
+				// Last, so that a collector that does not answer can only
+				// cost spans, not the steps above (F931).
+				stopTracer(shutdownCtx, tracer, logger)
 			}()
 
 			select {

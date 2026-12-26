@@ -57,7 +57,7 @@ eder ve çalışan durum değişmez.
 | iteratif resolver yeniden kurulur: `resolution.recursive` (true→false iteratif çözümlemeyi hemen durdurur, false→true başlatır), `root_hints`, `max_depth`, `timeout`, `edns0_buffer_size`, `qname_minimization`, `use_0x20` ve `dnssec.enabled`'a bağlı DO biti; uçuştaki sorgular eski resolver'da tamamlanır | `logging.output`, `logging.query_log`, `logging.query_log_file` |
 | `resolution.authoritative_only` (her istekte okunur) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (zone imzalayıcıları başlangıçta kurulur) |
 | `cache.size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (çalışan cache'e uygulanır; içerik korunur) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
-| `logging.level`, `logging.format` | `idna.check_joiner` (etkisiz, kullanımdan kaldırıldı) |
+| `logging.level`, `logging.format` | `idna.check_joiner`, `upstream.failover_timeout` (etkisiz, kullanımdan kaldırıldı) |
 | `idna.enabled`, `use_std3_rules`, `allow_unassigned`, `check_bidi` | |
 | `dnssec.enabled`, `trust_anchor`, `ignore_time`, `require_dnssec` (validator yeniden kurulur), `dnssec.signing.nsec3` (her istekte okunur) | |
 | `blocklist` (`base_dir` dahil), `rpz`, `geodns`, `dns64`, `acl`, `allow_recursion`, `server.acl_allow_unrestricted_recursion`, rate limiter / RRL | |
@@ -201,12 +201,12 @@ LRU cache ayarları.
 | Alan | Tip | Varsayılan | Hot-reload | Açıklama |
 |---|---|---|---|---|
 | `enabled` | bool | `false` | hayır | OpenTelemetry tracing'i etkinleştir |
-| `level` | string | `basic` | hayır | `none`, `basic`, `detailed`, `verbose` |
+| `level` | string | `basic` | hayır | `none` tracing'i kapatır; `basic`, `detailed`, `verbose` şu an aynı span'leri üretir |
 | `sample_rate` | float | `1.0` | hayır | Tutulan trace oranı (0.0–1.0; SDK `ParentBased(TraceIDRatioBased)` sampler) |
-| `endpoint` | string | "" | hayır | OTLP collector endpoint'i (ör. `http://localhost:4318`); yol içermeyen URL'lere otomatik `/v1/traces` eklenir, boşsa `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` env değişkenlerine düşer |
+| `endpoint` | string | "" | hayır | OTLP collector endpoint'i (ör. `http://localhost:4318`); yol içermeyen URL'lere otomatik `/v1/traces` eklenir, boşsa `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` env değişkenlerine düşer (ikincisi taban URL'dir: zaten `/v1/traces` ile bitmiyorsa sonuna eklenir). `http`/`https` olmayan veya çözümlenemeyen adres, tracing açıkken config hatasıdır |
 
 Span'ler `BatchSpanProcessor` ile **OTLP/HTTP+protobuf** üzerinden collector'a
-gönderilir; graceful shutdown'da flush edilir. HTTP API middleware'i **W3C Trace
+gönderilir; graceful shutdown'ın son adımında, en fazla 5 saniye (ve kalan sürenin yarısı) içinde flush edilir. HTTP API middleware'i **W3C Trace
 Context** (`traceparent`/`tracestate`) extract/inject yapar — gelen istekler
 upstream trace'ine katılır, downstream çağrılar trace'i devam ettirir. Endpoint
 yoksa ve env değişkenleri de boşsa span'ler dışa aktarılmaz (yalnızca sınırlı

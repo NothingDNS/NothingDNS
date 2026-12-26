@@ -772,6 +772,7 @@ func (c *Config) Validate() []string {
 
 	// Validate metrics configuration
 	errors = append(errors, c.validateMetrics()...)
+	errors = append(errors, c.validateTracing()...)
 
 	// Validate DNSSEC configuration
 	errors = append(errors, c.validateDNSSEC()...)

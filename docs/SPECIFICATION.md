@@ -1256,7 +1256,7 @@ untouched. Queries are not interrupted.
 | the iterative resolver, rebuilt and swapped atomically: `resolution.recursive` (true→false stops iterative resolution at once, false→true starts it), `root_hints`, `max_depth`, `timeout`, `edns0_buffer_size`, `qname_minimization`, `use_0x20`, and the DO bit from `dnssec.enabled`; in-flight queries finish on the old instance | `logging.output`, `logging.query_log`, `logging.query_log_file` |
 | `resolution.authoritative_only` (read per request) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (zone signers are built at start; a zone added by reload is served unsigned until restart) |
 | `cache.size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (applied to the running cache; its contents are kept) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
-| `logging.level`, `logging.format` | `idna.check_joiner` (deprecated, no effect) |
+| `logging.level`, `logging.format` | `idna.check_joiner`, `upstream.failover_timeout` (deprecated, no effect) |
 | `idna.enabled`, `use_std3_rules`, `allow_unassigned`, `check_bidi` | |
 | `dnssec.enabled`, `trust_anchor`, `ignore_time`, `require_dnssec` (validator rebuilt), `dnssec.signing.nsec3` (read per request) | |
 | `blocklist` (incl. `base_dir`), `rpz`, `geodns`, `dns64`, `acl`, `allow_recursion`, `server.acl_allow_unrestricted_recursion`, rate limiter / RRL | |

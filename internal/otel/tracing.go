@@ -147,7 +147,14 @@ func otlpEndpointFromEnv() string {
 	if v := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"); v != "" {
 		return v
 	}
-	return os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	// The generic variable is a base URL: the signal path is relative to it
+	// (OTLP exporter specification, "Endpoint URLs for OTLP/HTTP").
+	// One that already names the traces path is kept: it worked before F932.
+	base := strings.TrimRight(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "/")
+	if base == "" || strings.HasSuffix(base, "/v1/traces") {
+		return base
+	}
+	return base + "/v1/traces"
 }
 
 // withOTLPPath ensures the endpoint URL carries the OTLP/HTTP traces path.

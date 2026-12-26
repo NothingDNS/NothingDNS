@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nothingdns/nothingdns/internal/config"
+	"github.com/nothingdns/nothingdns/internal/otel"
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/resolver"
 	"github.com/nothingdns/nothingdns/internal/util"
@@ -344,4 +346,25 @@ func loadRootHintsFile(path string) ([]resolver.RootHint, error) {
 		hints = append(hints, *hintMap[name])
 	}
 	return hints, nil
+}
+
+// maxTracerFlush bounds how long shutdown waits for the trace collector.
+const maxTracerFlush = 5 * time.Second
+
+// stopTracer sends the batched spans to the collector and shuts the tracer
+// down. It takes at most maxTracerFlush, and at most half of the time left
+// before ctx ends, so an unreachable collector does not use up the shutdown.
+func stopTracer(ctx context.Context, tracer *otel.Tracer, logger *util.Logger) {
+	if tracer == nil {
+		return
+	}
+	limit := maxTracerFlush
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if err := tracer.Shutdown(ctx); err != nil {
+		logger.Warnf("Failed to shut down tracer cleanly: %v", err)
+	}
 }

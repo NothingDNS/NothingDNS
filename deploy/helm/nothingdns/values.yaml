@@ -316,7 +316,7 @@ config:
   tracing:
     enabled: false
     endpoint: ""
-    # endpoint: "http://otel-collector:4317"
+    # endpoint: "http://otel-collector:4318"
     sample_rate: 0.1
 
   # Authoritative zone files to load

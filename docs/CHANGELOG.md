@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Metrics history latency was the average since start**: `latency_ms` in `GET /api/v1/metrics/history`, and the upstream latency on the dashboard, barely moved on a server that had been up for a while. Each sample now averages the queries of its own minute.
 - **A slow metrics scraper could hold up queries**: the exporter sent its output while holding a lock every query needs. It now renders the text first. A scrape taken under load can also no longer report a histogram bucket above `+Inf`.
 - **Monitoring docs used metrics that do not exist**: the PromQL and alert examples in the operations, performance and Helm docs named `nothingdns_errors_total`, `nothingdns_latency_seconds_bucket`, `nothingdns_cache_queries_total` and others that the server never exported, so those alerts could not fire.
+- **`health_check` of an anycast group was ignored**: `upstream.anycast_groups[].health_check` was read and validated, but every group was checked at the global `upstream.health_check` interval. A group with its own value is now checked at that interval.
+- **An unresponsive trace collector could cost the login sessions at shutdown** (`tracing.enabled` only): the last spans were sent without a time limit and before the session tokens were saved, so with a collector that did not answer, shutdown ran into `shutdown_timeout` and `token_persistence_path` was not written. Spans are now sent last, for at most 5 seconds and at most half of the time left.
+- **`OTEL_EXPORTER_OTLP_ENDPOINT` with a path sent spans to the wrong URL**: the variable is a base URL, so `https://collector/otlp` now means `https://collector/otlp/v1/traces`. A value that already ends in `/v1/traces` keeps working.
+- **`tracing.level: none` still traced every query**: it now turns tracing off. `basic`, `detailed` and `verbose` record the same spans, which the docs now say.
+- **An unusable `tracing.endpoint` was accepted**: spans then went to `localhost:4318` or nowhere. With tracing enabled, an endpoint that is not a valid `http://` or `https://` URL is now a configuration error. The Helm chart's example also named the collector's gRPC port (4317); it is 4318.
+
+### Deprecated
+
+- **`upstream.failover_timeout`** never had an effect: failover starts as soon as a query to a server fails, and `resolution.timeout` bounds each attempt. The key is still accepted, with a warning at start and on reload, and is gone from the shipped configs, the installers, the Helm chart and the dashboard. You can delete it from your configuration.
 
 ## [1.5.0] — 2026-12-05
 
