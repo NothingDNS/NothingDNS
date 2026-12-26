@@ -83,14 +83,15 @@ func r31ReadRequest(c net.Conn) *protocol.Message {
 // r31Refuse reads the request and hangs up: the transfer fails.
 func r31Refuse(c net.Conn) { _ = r31ReadRequest(c); c.Close() }
 
-// r31ServeAXFR answers with a complete AXFR (SOA serial, one A, SOA).
+// r31ServeAXFR answers with a complete AXFR (SOA serial, one A, SOA), or with
+// the SOA alone if that is the question.
 func r31ServeAXFR(serial uint32) func(net.Conn) {
-	return func(c net.Conn) {
-		defer c.Close()
-		req := r31ReadRequest(c)
-		if req == nil {
-			return
-		}
+	return func(c net.Conn) { r31Answer(c, r31ReadRequest(c), serial) }
+}
+
+func r31Answer(c net.Conn, req *protocol.Message, serial uint32) {
+	defer c.Close()
+	if req != nil {
 		origin, _ := protocol.ParseName("example.com.")
 		www, _ := protocol.ParseName("www.example.com.")
 		soa := &protocol.ResourceRecord{Name: origin, Type: protocol.TypeSOA, Class: protocol.ClassIN, TTL: 300,
@@ -101,6 +102,10 @@ func r31ServeAXFR(serial uint32) func(net.Conn) {
 			Header:    protocol.Header{ID: req.Header.ID, Flags: protocol.NewResponseFlags(protocol.RcodeSuccess), QDCount: 1},
 			Questions: req.Questions,
 			Answers:   []*protocol.ResourceRecord{soa, a, soa},
+		}
+		resp.Header.Flags.AA = true
+		if req.Questions[0].QType == protocol.TypeSOA {
+			resp.Answers = resp.Answers[:1]
 		}
 		buf := make([]byte, 2+65535)
 		n, err := resp.Pack(buf[2:])

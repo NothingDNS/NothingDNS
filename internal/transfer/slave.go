@@ -579,12 +579,14 @@ func (sm *SlaveManager) transferOnce(zoneName string, slaveZone *SlaveZone) erro
 	held := slaveZone.GetLastSerial()
 
 	var lastErr error
+	var failed []string
 	succeeded := false
+masters:
 	for i, master := range slaveZone.Config.Masters {
 		if succeeded {
 			select {
 			case <-sm.stopChan:
-				return nil
+				break masters
 			default:
 			}
 		}
@@ -593,24 +595,32 @@ func (sm *SlaveManager) transferOnce(zoneName string, slaveZone *SlaveZone) erro
 		if i == 0 {
 			masterClient = client
 		}
-		if err := sm.transferFromMaster(slaveZone, masterClient, master); err != nil {
+		announced := notified && serialIsNewer(wanted, slaveZone.GetLastSerial())
+		if err := sm.transferFromMaster(slaveZone, masterClient, master, announced); err != nil {
 			lastErr = err
+			failed = append(failed, fmt.Sprintf("%s: %v", master, err))
 			continue
 		}
 		succeeded = true
 		if now := slaveZone.GetLastSerial(); now != held && !(notified && serialIsNewer(wanted, now)) {
-			return nil
+			break
 		}
 	}
 	if succeeded {
+		// The run's outcome is a success, so name the masters that failed here
+		// (F953).
+		for _, f := range failed {
+			util.Warnf("slave: transfer of %s: master %s; another master answered", zoneName, f)
+		}
 		return nil
 	}
 	return lastErr
 }
 
 // transferFromMaster fetches the zone from one master (IXFR with AXFR
-// fallback, or AXFR) and applies it.
-func (sm *SlaveManager) transferFromMaster(slaveZone *SlaveZone, client *IXFRClient, master string) error {
+// fallback, or AXFR) and applies it. announced: a NOTIFY promised a serial
+// newer than the held one, so a full transfer needs no SOA check first.
+func (sm *SlaveManager) transferFromMaster(slaveZone *SlaveZone, client *IXFRClient, master string, announced bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), slaveZone.Config.Timeout)
 	defer cancel()
 
@@ -620,13 +630,12 @@ func (sm *SlaveManager) transferFromMaster(slaveZone *SlaveZone, client *IXFRCli
 
 	if slaveZone.Config.TransferType == "ixfr" && slaveZone.GetLastSerial() > 0 {
 		records, err = sm.performIXFRFrom(ctx, client, slaveZone, master)
-		if err != nil {
+		if err != nil && !isDialError(err) {
 			// Fall back to AXFR
-			records, err = sm.performAXFRFrom(ctx, slaveZone, master)
+			records, err = sm.fullTransferIfChanged(ctx, slaveZone, master, announced)
 		}
 	} else {
-		// Perform full AXFR
-		records, err = sm.performAXFRFrom(ctx, slaveZone, master)
+		records, err = sm.fullTransferIfChanged(ctx, slaveZone, master, announced)
 	}
 	if err != nil {
 		return err
@@ -673,6 +682,33 @@ func (sm *SlaveManager) performIXFRFrom(ctx context.Context, client *IXFRClient,
 	return records, nil
 }
 
+// fullTransferIfChanged performs an AXFR unless the master's SOA still has the
+// held serial; then it returns that SOA alone, like an up-to-date IXFR answer
+// (F952). A master that cannot be reached or stays silent has failed; an AXFR
+// would only wait for it again. Any other result of the SOA query leaves the
+// decision to the AXFR: a master may refuse the query, or answer it from
+// another view.
+func (sm *SlaveManager) fullTransferIfChanged(ctx context.Context, slaveZone *SlaveZone, master string, announced bool) ([]*protocol.ResourceRecord, error) {
+	held := slaveZone.GetLastSerial()
+	if held == 0 || announced {
+		return sm.performAXFRFrom(ctx, slaveZone, master)
+	}
+	axfrClient, tsigKey, err := sm.axfrClientFor(slaveZone, master)
+	if err != nil {
+		return nil, err
+	}
+	rr, err := axfrClient.querySOA(slaveZone.Config.ZoneName, tsigKey)
+	if isDialError(err) || isTimeout(err) {
+		return nil, fmt.Errorf("SOA query failed: %w", err)
+	}
+	if err == nil {
+		if soa, ok := rr.Data.(*protocol.RDataSOA); ok && soa.Serial == held {
+			return []*protocol.ResourceRecord{rr}, nil
+		}
+	}
+	return sm.performAXFRFrom(ctx, slaveZone, master)
+}
+
 // performAXFR performs a full zone transfer from the first master.
 func (sm *SlaveManager) performAXFR(ctx context.Context, slaveZone *SlaveZone) ([]*protocol.ResourceRecord, error) {
 	return sm.performAXFRFrom(ctx, slaveZone, slaveZone.Config.Masters[0])
@@ -680,20 +716,9 @@ func (sm *SlaveManager) performAXFR(ctx context.Context, slaveZone *SlaveZone) (
 
 // performAXFRFrom performs a full zone transfer from master.
 func (sm *SlaveManager) performAXFRFrom(ctx context.Context, slaveZone *SlaveZone, master string) ([]*protocol.ResourceRecord, error) {
-	// Create AXFR client
-	axfrClient := NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout))
-	if slaveZone.Config.TSIGKeyName != "" && sm.keyStore != nil {
-		axfrClient = NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout), WithAXFRKeyStore(sm.keyStore))
-	}
-
-	// Get TSIG key if configured
-	var tsigKey *TSIGKey
-	if slaveZone.Config.TSIGKeyName != "" && sm.keyStore != nil {
-		var ok bool
-		tsigKey, ok = sm.keyStore.GetKey(slaveZone.Config.TSIGKeyName)
-		if !ok {
-			return nil, fmt.Errorf("TSIG key %q not found", slaveZone.Config.TSIGKeyName)
-		}
+	axfrClient, tsigKey, err := sm.axfrClientFor(slaveZone, master)
+	if err != nil {
+		return nil, err
 	}
 
 	// Perform transfer
@@ -703,6 +728,19 @@ func (sm *SlaveManager) performAXFRFrom(ctx context.Context, slaveZone *SlaveZon
 	}
 
 	return records, nil
+}
+
+// axfrClientFor returns a client for master and the zone's TSIG key, if one is
+// configured.
+func (sm *SlaveManager) axfrClientFor(slaveZone *SlaveZone, master string) (*AXFRClient, *TSIGKey, error) {
+	if slaveZone.Config.TSIGKeyName == "" || sm.keyStore == nil {
+		return NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout)), nil, nil
+	}
+	tsigKey, ok := sm.keyStore.GetKey(slaveZone.Config.TSIGKeyName)
+	if !ok {
+		return nil, nil, fmt.Errorf("TSIG key %q not found", slaveZone.Config.TSIGKeyName)
+	}
+	return NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout), WithAXFRKeyStore(sm.keyStore)), tsigKey, nil
 }
 
 // applyTransferredZone applies transferred records to the slave zone. It

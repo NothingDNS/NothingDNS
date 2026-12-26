@@ -391,7 +391,8 @@ AXFR/IXFR ile master'dan zone alıp barındırma (secondary). `masters` sırayla
 denenir; daha yeni bir seri numarası veren ilk master'da durulur. Bir master
 erişilemezse ya da elindeki zone daha yeni değilse sıradakine sorulur; NOTIFY
 daha da yeni bir seri numarası bildirdiyse ona ulaşılana kadar devam edilir.
-En az bir master yanıt verdiyse yenileme başarılı sayılır. `tsig_key_name` + `tsig_secret` birlikte
+En az bir master yanıt verdiyse yenileme başarılı sayılır; yanıt vermeyenler
+log'a uyarı olarak yazılır. `tsig_key_name` + `tsig_secret` birlikte
 verilirse transfer istekleri TSIG ile imzalanır (anahtar adı büyük/küçük harf
 duyarsız, sondaki nokta isteğe bağlı; aynı adın farklı slave zone'larda farklı
 secret ile kullanılması doğrulama hatasıdır).
@@ -400,7 +401,7 @@ secret ile kullanılması doğrulama hatasıdır).
 |---|---|---|---|
 | `zone_name` | string | — (zorunlu) | Zone adı |
 | `masters` | `[]string` | — (zorunlu) | Master adresleri (`IP:port` veya host adı) |
-| `transfer_type` | string | `ixfr` | `ixfr` (AXFR'a geri düşer) veya `axfr` |
+| `transfer_type` | string | `ixfr` | `ixfr` (AXFR'a geri düşer) veya `axfr`. Yenilemede AXFR'dan önce master'ın SOA'sı sorulur; seri numarası aynıysa zone indirilmez |
 | `timeout` | duration | `30s` | Tek transfer denemesinin süre sınırı |
 | `retry_interval` | duration | `5m` | Başarısız transferden sonra bekleme — **yalnızca zone ilk kez yüklenene kadar**; sonrasında SOA RETRY geçerlidir |
 | `max_retries` | int | `0` (sınırsız) | Ardışık başarısız deneme sınırı. Hiç yüklenmemiş zone: sınıra ulaşınca denemeler durur. Yüklenmiş zone: sayaç sıfırlanır ve sonraki deneme SOA REFRESH süresine ertelenir (yenileme hiç durmaz) |

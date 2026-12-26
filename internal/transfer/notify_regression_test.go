@@ -3,6 +3,7 @@ package transfer
 import (
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,7 +87,14 @@ func TestNOTIFY_WithoutSOAHintTriggersTransfer(t *testing.T) {
 
 	run := func(req *NOTIFYRequest) int {
 		m := newR31Master(t)
-		stop := m.serve(r31ServeAXFR(6))
+		var transfers atomic.Int32 // SOA checks are not counted
+		stop := m.serve(func(c net.Conn) {
+			req := r31ReadRequest(c)
+			if req != nil && req.Questions[0].QType != protocol.TypeSOA {
+				transfers.Add(1)
+			}
+			r31Answer(c, req, 6)
+		})
 		sm := NewSlaveManager(nil)
 		sz, err := NewSlaveZone(r31Config(m.ln.Addr().String()))
 		if err != nil {
@@ -97,7 +105,8 @@ func TestNOTIFY_WithoutSOAHintTriggersTransfer(t *testing.T) {
 		sm.clients["example.com."] = NewIXFRClient(sz.Config.Masters[0])
 		sm.handleNotify(req)
 		sm.Stop() // barrier: a started transfer has finished
-		return stop()
+		stop()
+		return int(transfers.Load())
 	}
 	if n := run(&NOTIFYRequest{ZoneName: "example.com.", Serial: 5, SerialUnknown: true}); n != 1 {
 		t.Fatalf("SerialUnknown NOTIFY ran %d transfers, want 1", n)

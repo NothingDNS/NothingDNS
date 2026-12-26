@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A change could wait on a primary that was behind** (`slave_zones[].masters` with several entries): a refresh ended at the first primary that answered, even if it had nothing new, so a change announced by another primary was not fetched until the first one had it. The other primaries are now asked too.
 - **A secondary waited out the transfer timeout when it was up to date**: if the primary kept the connection open, each "no change" answer took `slave_zones[].timeout` (30 seconds by default), and new NOTIFYs and a shutdown had to wait for it. The answer now ends the transfer at once.
 - **Secondary zones without data were listed as "synced"**: the API (`GET /api/v1/zones/transfers`) and the dashboard now show `pending` for a zone that was never transferred or has expired.
+- **Unchanged secondary zones were transferred in full at every refresh** (`transfer_type: axfr`, or a primary without IXFR): the primary's SOA is now queried first, and the zone is transferred only if the serial differs. If the primary does not give an authoritative (and, with a TSIG key, signed) answer to that query, the zone is transferred as before. A zone edited on the primary without a new serial is therefore no longer picked up at a refresh.
+- **A failed primary went unnoticed while another one answered** (`slave_zones[].masters`): the log now has a warning that names it. A primary that cannot be connected to is also no longer tried a second time in the same refresh.
 
 ### Deprecated
 

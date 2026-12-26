@@ -76,7 +76,7 @@ func (c *p2Clock) none(t *testing.T) {
 
 // p2Master is a loopback master whose behavior can be switched: mode > 0
 // serves a full AXFR with that serial (SOA refresh 3600, retry 600, expire
-// 86400), mode 0 refuses.
+// 86400), mode 0 refuses. conns counts transfers, not SOA checks.
 type p2Master struct {
 	*r31Master
 	mode  atomic.Int32
@@ -88,12 +88,15 @@ func newP2Master(t *testing.T, serial int32) *p2Master {
 	m := &p2Master{r31Master: newR31Master(t)}
 	m.mode.Store(serial)
 	m.stop = m.serve(func(c net.Conn) {
-		m.conns.Add(1)
+		req := r31ReadRequest(c)
+		if req == nil || req.Questions[0].QType != protocol.TypeSOA {
+			m.conns.Add(1)
+		}
 		if s := m.mode.Load(); s > 0 {
-			r31ServeAXFR(uint32(s))(c)
+			r31Answer(c, req, uint32(s))
 			return
 		}
-		r31Refuse(c)
+		c.Close()
 	})
 	t.Cleanup(func() { m.stop() })
 	return m
@@ -230,7 +233,7 @@ func TestSlaveManager_SOATimersCooperateWithNotify(t *testing.T) {
 	stop := m.serve(r31Refuse)
 	sm.Stop()
 	if n := stop(); n != 4 {
-		t.Fatalf("master saw %d transfers, want 4 (load, NOTIFY, NOTIFY+coalesced timer)", n)
+		t.Fatalf("master saw %d transfers, want 4 (load, NOTIFY, NOTIFY+coalesced SOA check)", n)
 	}
 	clk.none(t)
 	if !t3.stopped.Load() || sz(sm).GetLastSerial() != 3 {

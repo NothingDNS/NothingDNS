@@ -32,6 +32,12 @@ func newSerialMaster(t *testing.T, serial uint32) *serialMaster {
 }
 
 func (m *serialMaster) answer(c net.Conn) {
+	m.answerWith(c, func(*protocol.Message) uint8 { return protocol.RcodeSuccess })
+}
+
+// answerWith answers with the rcode the callback returns for the request; a
+// response other than NOERROR has no records.
+func (m *serialMaster) answerWith(c net.Conn, rcodeFor func(*protocol.Message) uint8) {
 	defer c.Close()
 	req := r31ReadRequest(c)
 	if req == nil {
@@ -48,13 +54,20 @@ func (m *serialMaster) answer(c net.Conn) {
 	a := &protocol.ResourceRecord{Name: www, Type: protocol.TypeA, Class: protocol.ClassIN, TTL: 300,
 		Data: &protocol.RDataA{Address: [4]byte{192, 0, 2, byte(serial)}}}
 	answers := []*protocol.ResourceRecord{soa, a, soa}
-	if req.Questions[0].QType == protocol.TypeIXFR {
+	flags := protocol.NewResponseFlags(rcodeFor(req))
+	flags.AA = true
+	switch {
+	case flags.RCODE != protocol.RcodeSuccess:
+		answers = nil
+	case req.Questions[0].QType == protocol.TypeSOA:
+		answers = answers[:1]
+	case req.Questions[0].QType == protocol.TypeIXFR:
 		if held := req.Authorities[0].Data.(*protocol.RDataSOA).Serial; !serialIsNewer(serial, held) {
 			answers = answers[:1]
 		}
 	}
 	resp := &protocol.Message{
-		Header:    protocol.Header{ID: req.Header.ID, Flags: protocol.NewResponseFlags(protocol.RcodeSuccess), QDCount: 1},
+		Header:    protocol.Header{ID: req.Header.ID, Flags: flags, QDCount: 1},
 		Questions: req.Questions,
 		Answers:   answers,
 	}

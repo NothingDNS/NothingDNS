@@ -610,6 +610,11 @@ func checkTransferInZone(origin *protocol.Name, records []*protocol.ResourceReco
 
 // buildAXFRRequest builds an AXFR request message
 func (c *AXFRClient) buildAXFRRequest(zoneName string, key *TSIGKey) (*protocol.Message, error) {
+	return c.buildRequest(zoneName, protocol.TypeAXFR, key)
+}
+
+// buildRequest builds a query for the zone apex, signed if key is not nil.
+func (c *AXFRClient) buildRequest(zoneName string, qtype uint16, key *TSIGKey) (*protocol.Message, error) {
 	name, err := protocol.ParseName(zoneName)
 	if err != nil {
 		return nil, err
@@ -618,13 +623,13 @@ func (c *AXFRClient) buildAXFRRequest(zoneName string, key *TSIGKey) (*protocol.
 	msg := &protocol.Message{
 		Header: protocol.Header{
 			ID:      generateMessageID(),
-			Flags:   protocol.Flags{}, // No flags for AXFR query
+			Flags:   protocol.Flags{}, // No flags
 			QDCount: 1,
 		},
 		Questions: []*protocol.Question{
 			{
 				Name:   name,
-				QType:  protocol.TypeAXFR,
+				QType:  qtype,
 				QClass: protocol.ClassIN,
 			},
 		},
