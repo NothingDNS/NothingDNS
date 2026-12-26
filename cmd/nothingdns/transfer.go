@@ -490,13 +490,18 @@ func (h *integratedHandler) handleNOTIFY(w server.ResponseWriter, r *protocol.Me
 	}
 
 	h.logger.Infof("[%s] NOTIFY response sent for %s", reqID, zoneName)
+	// A refusal (source not allowed, unknown zone) comes without an error (F939).
+	action := "accepted"
+	if resp.Header.Flags.RCODE != protocol.RcodeSuccess {
+		action = "rejected"
+	}
 	if h.auditLogger != nil {
 		h.auditLogger.LogNOTIFY(audit.NOTIFYAuditEntry{
 			RequestID: reqID,
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
 			ClientIP:  cipStr,
 			Zone:      zoneName,
-			Action:    "accepted",
+			Action:    action,
 		})
 	}
 

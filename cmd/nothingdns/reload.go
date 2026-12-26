@@ -97,6 +97,25 @@ func reloadTLSCertificates(s *reloadableState) {
 	}
 }
 
+// auditedReload runs reload and records its start and its outcome in the audit
+// log, for SIGHUP and the API alike. al is nil when the log could not be opened.
+func auditedReload(al *audit.AuditLogger, reload func() (int, error)) error {
+	record := func(entry audit.ReloadAuditEntry) {
+		if al != nil {
+			entry.Timestamp = time.Now().UTC().Format(time.RFC3339)
+			al.LogReload(entry)
+		}
+	}
+	record(audit.ReloadAuditEntry{Action: "start"})
+	zones, err := reload()
+	if err != nil {
+		record(audit.ReloadAuditEntry{Action: "failed", Zones: zones, Error: err.Error()})
+		return err
+	}
+	record(audit.ReloadAuditEntry{Action: "complete", Zones: zones})
+	return nil
+}
+
 // reloadConfig loads the config from the given path, prepares all downstream
 // components (zones, views, upstream, security), and applies them atomically
 // as far as the component architecture allows.

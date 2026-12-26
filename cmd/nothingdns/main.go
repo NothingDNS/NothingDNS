@@ -990,26 +990,9 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 	var apiServer *api.Server
 	apiServer = api.NewServer(httpConfig, zoneManagerInstance, dnsCache, func() error {
 		logger.Info("Reloading configuration via API...")
-		if auditLogger != nil {
-			auditLogger.LogReload(audit.ReloadAuditEntry{
-				Timestamp: time.Now().UTC().Format(time.RFC3339),
-				Action:    "start",
-			})
-		}
-		n, err := reloadConfig(*configPath, reloadState)
-		if auditLogger != nil {
-			errStr := ""
-			if err != nil {
-				errStr = err.Error()
-			}
-			auditLogger.LogReload(audit.ReloadAuditEntry{
-				Timestamp: time.Now().UTC().Format(time.RFC3339),
-				Action:    "complete",
-				Zones:     n,
-				Error:     errStr,
-			})
-		}
-		return err
+		return auditedReload(auditLogger, func() (int, error) {
+			return reloadConfig(*configPath, reloadState)
+		})
 	}, handler, clusterMgr, dashboardServer).
 		WithConfigGetter(func() *config.Config {
 			cfgMu.RLock()
@@ -1272,27 +1255,11 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 
 		case syscall.SIGHUP:
 			logger.Info("Received SIGHUP, reloading configuration...")
-			if auditLogger != nil {
-				auditLogger.LogReload(audit.ReloadAuditEntry{
-					Timestamp: time.Now().UTC().Format(time.RFC3339),
-					Action:    "start",
-				})
-			}
-			n, err := reloadConfig(*configPath, reloadState)
+			err := auditedReload(auditLogger, func() (int, error) {
+				return reloadConfig(*configPath, reloadState)
+			})
 			if err != nil {
 				logger.Warnf("SIGHUP reload failed (keeping old config): %v", err)
-			}
-			if auditLogger != nil {
-				errStr := ""
-				if err != nil {
-					errStr = err.Error()
-				}
-				auditLogger.LogReload(audit.ReloadAuditEntry{
-					Timestamp: time.Now().UTC().Format(time.RFC3339),
-					Action:    "complete",
-					Zones:     n,
-					Error:     errStr,
-				})
 			}
 		}
 	}
