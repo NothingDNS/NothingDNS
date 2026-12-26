@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DNS-over-QUIC clients could open unidirectional streams**, which the protocol does not use: the intended limit of none was read as the library's default of 100.
 - **`memory_limit_mb` cleared the cache only once**: a cache that refilled before the next check (10 seconds), and so kept memory use at the critical level (95% of the limit), was not cleared again and could outgrow the limit. It is now cleared again, unless the last time did not bring memory use down.
 - **`shutdown_timeout` of zero or less skipped the graceful shutdown**: the server exited at once, without saving login sessions. Such a value is now a configuration error.
+- **The query log recorded refused NOTIFYs as accepted** (`logging.query_log`): a NOTIFY answered REFUSED (source not allowed) or NOTAUTH (unknown zone) got `action=accepted`. It is now `action=rejected`.
+- **The query log recorded failed reloads as complete**: a reload that failed, by SIGHUP or through the API, was logged as `action=reload.complete` with an `error=` field. It is now `action=reload.failed`, still with the error. Update any search that relied on the old text.
+- **Entries missing from the query log went unnoticed**: when the disk was full or the log could not keep up, entries were lost and nothing said so. The server log now gets a warning with the number of missing entries, at most once a minute and at shutdown.
+- **A full disk could merge two query log entries**: when a write stopped partway, the next entry continued on the same line. It now starts on its own line.
 
 ### Deprecated
 

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nothingdns/nothingdns/internal/util"
 )
 
 // sanitizeLogField removes newlines and control characters that could
@@ -149,6 +151,10 @@ type AuditLogger struct {
 // blocking the request path — a dropped audit line is preferable to stalled DNS.
 const auditQueueSize = 8192
 
+// lossReportInterval is the shortest time between two warnings about lost
+// entries, so a full disk does not add a server log line per write.
+const lossReportInterval = time.Minute
+
 // NewAuditLogger creates a new audit logger.
 // If queryLogFile is non-empty, opens the file for append.
 // Otherwise uses stdout.
@@ -214,6 +220,8 @@ func (a *AuditLogger) Sync() {
 func (a *AuditLogger) run() {
 	defer a.wg.Done()
 	var sb strings.Builder
+	var loss lossReport
+	torn := false // the output ends in the middle of a line
 
 	// writeBatch coalesces the triggering line plus every other line currently
 	// queued into a single write, cutting syscalls under load. a.output is read
@@ -237,9 +245,25 @@ func (a *AuditLogger) run() {
 		if sb.Len() == 0 {
 			return
 		}
-		if _, err := io.WriteString(a.output, sb.String()); err != nil {
-			a.setErr(err)
+		data := sb.String()
+		if torn {
+			// End the fragment a failed write left behind; the next
+			// entry would otherwise continue its line (F942).
+			data = "\n" + data
 		}
+		n, err := io.WriteString(a.output, data)
+		if n > 0 {
+			torn = data[n-1] != '\n'
+		}
+		if err != nil {
+			a.setErr(err)
+			loss.unwritten += strings.Count(data[n:], "\n")
+			if torn && n == 0 {
+				loss.unwritten-- // the newline ending the fragment
+			}
+			loss.err = err
+		}
+		loss.report(a.Dropped(), false)
 	}
 
 	for {
@@ -251,9 +275,42 @@ func (a *AuditLogger) run() {
 			close(ack)
 		case <-a.done:
 			writeBatch("") // final drain before exit
+			loss.report(a.Dropped(), true)
 			return
 		}
 	}
+}
+
+// lossReport collects the entries that did not reach the output and warns
+// about them in the server log (F941). Only the background writer uses it: a
+// warning may block on the server log, which the request path must not.
+type lossReport struct {
+	unwritten int    // entries in failed writes since the last warning
+	err       error  // the last write error
+	dropped   uint64 // queue drops already reported
+	last      time.Time
+}
+
+// report warns about losses since the last warning, at most once per
+// lossReportInterval unless final is set. dropped is the logger's running
+// count of entries dropped on a full queue.
+func (l *lossReport) report(dropped uint64, final bool) {
+	newDrops := dropped - l.dropped
+	if l.unwritten == 0 && newDrops == 0 {
+		return
+	}
+	if !final && !l.last.IsZero() && time.Since(l.last) < lossReportInterval {
+		return
+	}
+	var why []string
+	if l.unwritten > 0 {
+		why = append(why, fmt.Sprintf("%d could not be written (%v)", l.unwritten, l.err))
+	}
+	if newDrops > 0 {
+		why = append(why, fmt.Sprintf("%d were dropped because the log could not keep up", newDrops))
+	}
+	util.Warnf("Query audit log is missing entries: %s", strings.Join(why, ", "))
+	l.unwritten, l.dropped, l.last = 0, dropped, time.Now()
 }
 
 func (a *AuditLogger) setErr(err error) {
