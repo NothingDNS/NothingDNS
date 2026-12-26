@@ -287,8 +287,8 @@ upstream:
 # Check dashboard/server stats
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/dashboard/stats
 
-# Or via Prometheus metrics
-curl http://localhost:9153/metrics | grep nothingdns_memory
+# Resident memory of the process (not exported as a Prometheus metric)
+ps -o rss= -p "$(pidof nothingdns)"
 ```
 
 ### Memory-Efficient Settings
@@ -563,21 +563,17 @@ go tool pprof -http=:8081 block.prof
 rate(nothingdns_queries_total[5m])
 
 # Latency percentiles
-histogram_quantile(0.99, rate(nothingdns_latency_seconds_bucket[5m]))
-histogram_quantile(0.999, rate(nothingdns_latency_seconds_bucket[5m]))
+histogram_quantile(0.99, sum by (le) (rate(nothingdns_query_duration_seconds_bucket[5m])))
+histogram_quantile(0.999, sum by (le) (rate(nothingdns_query_duration_seconds_bucket[5m])))
 
 # Cache efficiency
-rate(nothingdns_cache_hits_total[5m]) / rate(nothingdns_cache_queries_total[5m])
+rate(nothingdns_cache_hits_total[5m]) / (rate(nothingdns_cache_hits_total[5m]) + rate(nothingdns_cache_misses_total[5m]))
 
-# Error rate
-rate(nothingdns_errors_total[5m])
-
-# Memory
-nothingdns_memory_bytes / 1024 / 1024  # MB
-
-# Goroutines
-nothingdns_goroutines
+# Error rate (share of SERVFAIL responses)
+sum(rate(nothingdns_responses_total{rcode="2"}[5m])) / sum(rate(nothingdns_responses_total[5m]))
 ```
+
+Memory and goroutine counts are not exported as metrics; take them from the process (`ps`, cAdvisor) or from `metrics.pprof_bind`.
 
 ### Latency Budget (10ms P99 target)
 

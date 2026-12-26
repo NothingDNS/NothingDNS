@@ -205,7 +205,7 @@ curl -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:9153/metrics
 
 - `nothingdns_queries_total`
 - `nothingdns_cache_hits_total`
-- `nothingdns_errors_total`
+- `nothingdns_responses_total`
 - cluster metrics if cluster mode enabled
 
 ### Record

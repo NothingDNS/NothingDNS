@@ -1,8 +1,12 @@
 package metrics
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 )
@@ -72,5 +76,47 @@ func TestScrapeDoesNotHoldLocksWhileWriting(t *testing.T) {
 	m.handleMetrics(lockProbeWriter{rec, t, m}, nil)
 	if rec.Body.Len() == 0 {
 		t.Fatal("empty scrape")
+	}
+}
+
+// F929: every metric named in the docs and deployment files must be one the
+// exporter writes; alerts on any other name never fire.
+func TestDocumentedMetricsExist(t *testing.T) {
+	rec := httptest.NewRecorder()
+	populated().handleMetrics(rec, nil)
+	name := regexp.MustCompile(`\bnothingdns_[a-z_]+\b`)
+	exported := map[string]bool{}
+	for _, n := range name.FindAllString(rec.Body.String(), -1) {
+		exported[n] = true
+	}
+
+	seen := 0
+	for _, root := range []string{"../../docs", "../../deploy"} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			switch d.Name() {
+			case "CHANGELOG.md", "PRODUCTION_READINESS.md": // name metrics that were removed or renamed
+				return nil
+			}
+			text, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			for _, n := range name.FindAllString(string(text), -1) {
+				seen++
+				if !exported[n] {
+					t.Errorf("%s names %s, which the exporter never writes", path, n)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no metric names found; the scan is broken")
 	}
 }

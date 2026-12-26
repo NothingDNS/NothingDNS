@@ -250,12 +250,12 @@ prometheusRule:
     - name: nothingdns
       rules:
         - alert: NothingDNSErrors
-          expr: rate(nothingdns_errors_total[5m]) > 0
+          expr: rate(nothingdns_responses_total{rcode="2"}[5m]) > 0
           for: 5m
           labels:
             severity: warning
           annotations:
-            description: NothingDNS error rate is elevated
+            description: NothingDNS is answering SERVFAIL
 ```
 
 ## Security

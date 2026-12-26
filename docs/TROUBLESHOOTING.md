@@ -469,7 +469,7 @@ cluster:
 **Diagnosis**:
 ```bash
 # Check latency metrics
-curl http://localhost:9153/metrics | grep nothingdns_latency
+curl http://localhost:9153/metrics | grep nothingdns_query_duration_seconds
 
 # Check Prometheus dashboard if enabled
 # Look for p99 latency spikes

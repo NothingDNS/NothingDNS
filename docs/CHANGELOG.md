@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`nothingdns_upstream_queries_total` credited every query to the first configured server**: the `server` label now names the server or anycast backend that was asked (it was the anycast IP before), and prefetches, DNSSEC lookups and failovers are counted too.
 - **Metrics history latency was the average since start**: `latency_ms` in `GET /api/v1/metrics/history`, and the upstream latency on the dashboard, barely moved on a server that had been up for a while. Each sample now averages the queries of its own minute.
 - **A slow metrics scraper could hold up queries**: the exporter sent its output while holding a lock every query needs. It now renders the text first. A scrape taken under load can also no longer report a histogram bucket above `+Inf`.
+- **Monitoring docs used metrics that do not exist**: the PromQL and alert examples in the operations, performance and Helm docs named `nothingdns_errors_total`, `nothingdns_latency_seconds_bucket`, `nothingdns_cache_queries_total` and others that the server never exported, so those alerts could not fire.
 
 ## [1.5.0] — 2026-12-05
 

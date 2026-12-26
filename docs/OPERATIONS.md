@@ -36,7 +36,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/cache/stats 
 # Expected: > 0.80 (80%)
 
 # 4. Check error rates
-curl http://localhost:9153/metrics | grep nothingdns_errors_total
+curl http://localhost:9153/metrics | grep 'nothingdns_responses_total{rcode="2"}'
 
 # 5. Verify disk usage
 df -h /data/nothingdns
@@ -95,17 +95,17 @@ Available at `http://localhost:9153/metrics` by default (or the configured `metr
 rate(nothingdns_queries_total[5m])
 
 # Cache performance
-rate(nothingdns_cache_hits_total[5m]) / rate(nothingdns_cache_queries_total[5m])
+rate(nothingdns_cache_hits_total[5m]) / (rate(nothingdns_cache_hits_total[5m]) + rate(nothingdns_cache_misses_total[5m]))
 
 # Latency
-histogram_quantile(0.99, rate(nothingdns_latency_seconds_bucket[5m]))
-histogram_quantile(0.999, rate(nothingdns_latency_seconds_bucket[5m]))
+histogram_quantile(0.99, sum by (le) (rate(nothingdns_query_duration_seconds_bucket[5m])))
+histogram_quantile(0.999, sum by (le) (rate(nothingdns_query_duration_seconds_bucket[5m])))
 
-# Error rate
-rate(nothingdns_errors_total[5m])
+# Error rate (share of SERVFAIL responses)
+sum(rate(nothingdns_responses_total{rcode="2"}[5m])) / sum(rate(nothingdns_responses_total[5m]))
 
-# Cluster sync
-rate(nothingdns_cluster_cache_sync_total[5m])
+# Cluster gossip
+rate(nothingdns_cluster_gossip_messages_received_total[5m])
 ```
 
 ### Grafana Dashboard
@@ -138,7 +138,7 @@ groups:
           description: "NothingDNS has been down for 2 minutes"
 
       - alert: NothingDNSHighLatency
-        expr: histogram_quantile(0.99, rate(nothingdns_latency_seconds_bucket[5m])) > 0.5
+        expr: histogram_quantile(0.99, sum by (le) (rate(nothingdns_query_duration_seconds_bucket[5m]))) > 0.5
         for: 5m
         labels:
           severity: warning
@@ -147,7 +147,7 @@ groups:
           description: "P99 latency is {{ $value }}s"
 
       - alert: NothingDNSCacheHitRatioLow
-        expr: rate(nothingdns_cache_hits_total[5m]) / rate(nothingdns_cache_queries_total[5m]) < 0.5
+        expr: rate(nothingdns_cache_hits_total[5m]) / (rate(nothingdns_cache_hits_total[5m]) + rate(nothingdns_cache_misses_total[5m])) < 0.5
         for: 10m
         labels:
           severity: warning
@@ -155,7 +155,7 @@ groups:
           summary: "Cache hit ratio below 50%"
 
       - alert: NothingDNSHighErrorRate
-        expr: rate(nothingdns_errors_total[5m]) > 0.01
+        expr: sum(rate(nothingdns_responses_total{rcode="2"}[5m])) / sum(rate(nothingdns_responses_total[5m])) > 0.01
         for: 5m
         labels:
           severity: critical
