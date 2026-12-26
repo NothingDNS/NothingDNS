@@ -53,7 +53,6 @@ export function UpstreamSettings({ config, onReload }: { config: ServerConfig; o
         <CardContent className="space-y-4">
           <KVRow label="Strategy" value={upstream?.Strategy || 'random'} />
           <KVRow label="Health Check" value={upstream?.HealthCheck || '30s'} />
-          <KVRow label="Failover Timeout" value={upstream?.FailoverTimeout || '5s'} />
 
           {servers.length === 0 ? (
             <p className="text-sm text-muted-foreground py-2">No upstream servers configured</p>

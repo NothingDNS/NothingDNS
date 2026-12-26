@@ -149,7 +149,10 @@ Upstream DNS sunucu havuzu (recursive değilken kullanılır).
 | `servers` | []string | `[8.8.8.8:53, 8.8.4.4:53]` | evet (API ile ekleme/çıkarma da canlıdır ve `runtime_overrides.json`'a yazılır) | Upstream listesi (port dahil). `anycast_groups` ile birlikte tanımlıysa anycast backend'ler önce denenir; hiçbir anycast backend sağlıklı değilse (veya denenen backend başarısız olursa) bu sunucular yedek olarak kullanılır |
 | `strategy` | string | `random` | evet | `random`, `round_robin`, `fastest` |
 | `health_check` | duration | `30s` | evet | Sağlık kontrolü periyodu |
-| `failover_timeout` | duration | `5s` | evet (yalnızca `anycast_groups` ile kullanılır) | Failover'a kadar bekleme |
+| `failover_timeout` | duration | "" | — (kullanımdan kaldırıldı, etkisiz) | Failover, sunucuya giden sorgu başarısız olur olmaz başlar; her denemeyi `resolution.timeout` sınırlar. Ayarlıysa başlangıçta ve reload'da uyarı yazılır |
+| `anycast_groups[].anycast_ip` | string | — | evet | Grubun anycast IP'si (zorunlu) |
+| `anycast_groups[].health_check` | duration | `upstream.health_check` | evet | Bu grubun backend'leri için sağlık kontrolü periyodu |
+| `anycast_groups[].backends[]` | list | — | evet | Backend'ler: `physical_ip` (zorunlu), `port` (`53`), `region`, `zone`, `weight` (`100`) |
 | `topology.region` | string | "" | evet (yalnızca `anycast_groups` ile kullanılır) | Coğrafi etiket |
 | `topology.zone` | string | "" | evet (yalnızca `anycast_groups` ile kullanılır) | AZ etiketi |
 | `topology.weight` | int | `100` | evet (yalnızca `anycast_groups` ile kullanılır) | Yük dağıtım ağırlığı |

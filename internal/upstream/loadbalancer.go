@@ -321,7 +321,12 @@ func NewLoadBalancer(config LoadBalancerConfig) (*LoadBalancer, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	lb.healthCheckCancel = cancel
 	lb.wg.Add(1)
-	go lb.healthCheckLoop(ctx)
+	go lb.healthCheckLoop(ctx, lb.healthCheck, func() { lb.checkTargets(true, lb.groupsCheckedEvery(true)) })
+	// A group with its own interval is checked on its own ticker (F930).
+	for _, group := range lb.groupsCheckedEvery(false) {
+		lb.wg.Add(1)
+		go lb.healthCheckLoop(ctx, group.HealthCheck, func() { lb.checkTargets(false, []*AnycastGroup{group}) })
+	}
 
 	return lb, nil
 }
@@ -974,11 +979,23 @@ func (lb *LoadBalancer) queryTCP(address string, msg *protocol.Message) (*protoc
 	return resp, nil
 }
 
-// healthCheckLoop periodically checks server health.
-func (lb *LoadBalancer) healthCheckLoop(ctx context.Context) {
+// groupsCheckedEvery returns the anycast groups checked at the global health
+// check interval, or those with an interval of their own.
+func (lb *LoadBalancer) groupsCheckedEvery(global bool) []*AnycastGroup {
+	var groups []*AnycastGroup
+	for _, group := range lb.anycastGroups {
+		if group != nil && (group.HealthCheck == lb.healthCheck) == global {
+			groups = append(groups, group)
+		}
+	}
+	return groups
+}
+
+// healthCheckLoop runs check every interval until ctx is done.
+func (lb *LoadBalancer) healthCheckLoop(ctx context.Context, interval time.Duration, check func()) {
 	defer lb.wg.Done()
 
-	ticker := time.NewTicker(lb.healthCheck)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -986,17 +1003,23 @@ func (lb *LoadBalancer) healthCheckLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			lb.checkHealth()
+			check()
 		}
 	}
 }
 
 // checkHealth performs health checks on all servers and anycast backends.
+func (lb *LoadBalancer) checkHealth() {
+	lb.checkTargets(true, append(lb.groupsCheckedEvery(true), lb.groupsCheckedEvery(false)...))
+}
+
+// checkTargets performs health checks on the given groups' backends and, when
+// standalone is set, on the standalone servers. It returns when all are done.
 // Each per-probe goroutine builds its own Message with a fresh
 // RandomTXID() — see the matching fix on Client.checkHealth for the
 // rationale (predictable IDs across all probes make every health
 // response trivially spoofable for any in-path attacker that saw one).
-func (lb *LoadBalancer) checkHealth() {
+func (lb *LoadBalancer) checkTargets(standalone bool, groups []*AnycastGroup) {
 	rootQuestion := &protocol.Question{
 		Name:   protocol.NewName([]string{}, true),
 		QType:  protocol.TypeNS,
@@ -1014,10 +1037,12 @@ func (lb *LoadBalancer) checkHealth() {
 	}
 
 	// Check standalone servers — snapshot under lock
-	lb.mu.RLock()
-	servers := make([]*Server, len(lb.servers))
-	copy(servers, lb.servers)
-	lb.mu.RUnlock()
+	var servers []*Server
+	if standalone {
+		lb.mu.RLock()
+		servers = append(servers, lb.servers...)
+		lb.mu.RUnlock()
+	}
 
 	var healthWg sync.WaitGroup
 
@@ -1052,10 +1077,7 @@ func (lb *LoadBalancer) checkHealth() {
 	}
 
 	// Check anycast backends
-	for _, group := range lb.anycastGroups {
-		if group == nil {
-			continue
-		}
+	for _, group := range groups {
 		group.mu.RLock()
 		backends := make([]*AnycastBackend, len(group.Backends))
 		copy(backends, group.Backends)

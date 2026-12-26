@@ -17,10 +17,9 @@ func DefaultConfig() *Config {
 			QnameMinimization: true,
 		},
 		Upstream: UpstreamConfig{
-			Servers:         []string{"8.8.8.8:53", "8.8.4.4:53"},
-			Strategy:        "random",
-			HealthCheck:     "30s",
-			FailoverTimeout: "5s",
+			Servers:     []string{"8.8.8.8:53", "8.8.4.4:53"},
+			Strategy:    "random",
+			HealthCheck: "30s",
 		},
 		Cache: CacheConfig{
 			Enabled:           true,

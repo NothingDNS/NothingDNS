@@ -80,7 +80,6 @@ data:
       servers: {{ .Values.config.upstream.servers | toYaml | nindent 8 }}
       strategy: {{ .Values.config.upstream.strategy }}
       health_check: {{ .Values.config.upstream.health_check }}
-      failover_timeout: {{ .Values.config.upstream.failover_timeout }}
 
     dnssec:
       enabled: {{ .Values.config.dnssec.enabled }}

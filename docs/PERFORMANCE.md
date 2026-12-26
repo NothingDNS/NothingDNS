@@ -249,18 +249,14 @@ server:
 
 ```yaml
 upstream:
-  strategy: round_robin  # or: weighted, random, geo
-
+  strategy: fastest      # or: round_robin, random
+  health_check: 30s
   servers:
-    - addr: 1.1.1.1:53
-      weight: 100
-      health_check: true
-    - addr: 8.8.8.8:53
-      weight: 50
-      health_check: true
+    - 1.1.1.1:53
+    - 8.8.8.8:53
 
-  timeout: 5           # seconds
-  keepalive: 30         # TCP connection reuse
+resolution:
+  timeout: 5s            # per upstream attempt
 ```
 
 **For lower latency**:

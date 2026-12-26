@@ -220,7 +220,6 @@ upstream:
   servers:
     - 1.1.1.1:53
   health_check: 30s
-  failover_timeout: 5s
 cache:
   enabled: true
   size: 1000

@@ -3140,8 +3140,9 @@ upstream:
 	if cfg.Upstream.HealthCheck != "30s" {
 		t.Errorf("expected default health_check '30s', got %q", cfg.Upstream.HealthCheck)
 	}
-	if cfg.Upstream.FailoverTimeout != "5s" {
-		t.Errorf("expected default failover_timeout '5s', got %q", cfg.Upstream.FailoverTimeout)
+	// Deprecated: empty unless configured, so its warning is not given for a default.
+	if cfg.Upstream.FailoverTimeout != "" {
+		t.Errorf("failover_timeout has a default: %q", cfg.Upstream.FailoverTimeout)
 	}
 }
 

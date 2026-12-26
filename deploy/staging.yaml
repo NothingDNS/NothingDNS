@@ -73,7 +73,6 @@ upstream:
     - 8.8.8.8:53
   strategy: round_robin
   health_check: 30s
-  failover_timeout: 5s
 
 # Staging uses development zones
 zones:

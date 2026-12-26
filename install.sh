@@ -648,7 +648,6 @@ upstream:
     - 8.8.8.8:53
     - 8.8.4.4:53
   health_check: 30s
-  failover_timeout: 5s
 
 cache:
   enabled: true

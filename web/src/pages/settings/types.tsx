@@ -52,7 +52,6 @@ export interface ServerConfig {
     Servers: string[];
     Strategy: string;
     HealthCheck: string;
-    FailoverTimeout: string;
     AnycastGroups: Array<{
       AnycastIP: string;
       Backends: Array<{

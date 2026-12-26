@@ -50,7 +50,8 @@ type UpstreamConfig struct {
 	// Health check interval
 	HealthCheck string `yaml:"health_check"`
 
-	// Failover timeout
+	// FailoverTimeout is deprecated and has no effect: failover starts as
+	// soon as a query to the first server fails. Empty unless configured.
 	FailoverTimeout string `yaml:"failover_timeout"`
 
 	// Anycast groups for advanced load balancing
@@ -142,9 +143,6 @@ func unmarshalUpstream(node *Node, cfg *UpstreamConfig) error {
 		cfg.HealthCheck = "30s"
 	}
 	cfg.FailoverTimeout = node.GetString("failover_timeout")
-	if cfg.FailoverTimeout == "" {
-		cfg.FailoverTimeout = "5s"
-	}
 
 	// Parse topology configuration
 	if topologyNode := node.Get("topology"); topologyNode != nil {

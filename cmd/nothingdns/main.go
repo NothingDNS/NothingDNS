@@ -846,6 +846,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 	logIDNASettings(cfg.IDNA, logger)
 
 	// Create DNS handler (needed for API server DoH support)
+	logIgnoredUpstreamSettings(cfg.Upstream, logger)
 	handler := &integratedHandler{
 		config:        cfg,
 		logger:        logger,

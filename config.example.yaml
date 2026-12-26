@@ -217,8 +217,16 @@ upstream:
   # Health check interval
   health_check: 30s
 
-  # Failover timeout
-  failover_timeout: 5s
+  # Anycast groups (optional). Their backends are asked before `servers`.
+  # anycast_groups:
+  #   - anycast_ip: 192.0.2.1
+  #     health_check: 10s       # default: upstream.health_check
+  #     backends:
+  #       - physical_ip: 198.51.100.10
+  #         port: 53
+  #         region: us-east-1
+  #         zone: a
+  #         weight: 100
 
   # HTTP/3 (DoQ) upstream (optional)
   # quic:

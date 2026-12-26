@@ -574,7 +574,7 @@ func TestLoadBalancer_HealthCheckLoop_ExitsOnCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	lb.wg.Add(1)
-	go lb.healthCheckLoop(ctx)
+	go lb.healthCheckLoop(ctx, lb.healthCheck, lb.checkHealth)
 
 	// Cancel after a brief moment
 	time.Sleep(50 * time.Millisecond)

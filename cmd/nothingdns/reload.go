@@ -314,6 +314,7 @@ func applyRuntimeTunables(cfg *config.Config, handler *integratedHandler, logger
 		logger.SetLevel(logLevelFromString(cfg.Logging.Level))
 		logger.SetFormat(logFormatFromString(cfg.Logging.Format))
 		logIDNASettings(cfg.IDNA, logger)
+		logIgnoredUpstreamSettings(cfg.Upstream, logger)
 	}
 }
 
@@ -325,6 +326,14 @@ func idnaProfileFromConfig(c config.IDNAConfig) idna.Profile {
 		AllowUnassigned: c.AllowUnassigned,
 		CheckBidi:       c.CheckBidi,
 		CheckJoiner:     c.CheckJoiner,
+	}
+}
+
+// logIgnoredUpstreamSettings warns, at start and on reload, about upstream
+// settings that are accepted but have no effect.
+func logIgnoredUpstreamSettings(c config.UpstreamConfig, logger *util.Logger) {
+	if logger != nil && c.FailoverTimeout != "" {
+		logger.Warn("upstream.failover_timeout is deprecated and has no effect: failover starts as soon as a query to a server fails (resolution.timeout bounds each attempt)")
 	}
 }
 

@@ -175,7 +175,6 @@ config:
 | `config.upstream.servers` | Upstream DNS servers | `["1.1.1.1:53", "8.8.8.8:53"]` |
 | `config.upstream.strategy` | Upstream selection strategy | `round_robin` |
 | `config.upstream.health_check` | Upstream health check interval | `30s` |
-| `config.upstream.failover_timeout` | Upstream failover timeout | `5s` |
 
 ### Cache Parameters
 

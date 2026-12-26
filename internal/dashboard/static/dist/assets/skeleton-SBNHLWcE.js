@@ -1,0 +1,1 @@
+import{E as e,vt as t}from"./index-CwoIA4Fn.js";var n=t();function r({className:t,...r}){return n.jsx(`div`,{className:e(`animate-pulse rounded-md bg-muted`,t),...r})}export{r as t};

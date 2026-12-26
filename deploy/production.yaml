@@ -58,7 +58,6 @@ upstream:
     - 9.9.9.9:53
   strategy: fastest                        # Use fastest responder
   health_check: 15s
-  failover_timeout: 2s
 
 cache:
   enabled: true
