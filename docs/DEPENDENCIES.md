@@ -38,7 +38,7 @@ These are the packages imported and used directly by NothingDNS:
 
 **Purpose**: Platform-specific socket operations
 
-**Version**: `v0.48.0`
+**Version**: `v0.50.0`
 
 **Why Required**: Certain DNS server features require OS-level access:
 - `SO_REUSEPORT` for multi-core UDP scalability on Linux
@@ -61,7 +61,7 @@ These packages are dependencies of `quic-go`:
 
 **Purpose**: Cryptographic operations for QUIC
 
-**Version**: `v0.57.0`
+**Version**: `v0.60.0`
 
 **Used For**:
 - TLS 1.3 connection encryption
@@ -71,7 +71,7 @@ These packages are dependencies of `quic-go`:
 
 **Purpose**: Network primitives for QUIC
 
-**Version**: `v0.60.0`
+**Version**: `v0.64.0`
 
 **Used For**:
 - HTTP/2 framing (used by QUIC internally)
@@ -216,10 +216,10 @@ go mod verify
 ```
 github.com/nothingdns/nothingdns
 ├── github.com/quic-go/quic-go v0.60.0
-├── golang.org/x/sys v0.48.0
-├── golang.org/x/crypto v0.57.0 (indirect)
-├── golang.org/x/net v0.60.0 (indirect)
-├── golang.org/x/text v0.42.0 (indirect)
+├── golang.org/x/sys v0.50.0
+├── golang.org/x/crypto v0.60.0 (indirect)
+├── golang.org/x/net v0.64.0 (indirect)
+├── golang.org/x/text v0.44.0 (indirect)
 └── go.uber.org/mock v0.6.0 (indirect, tests/tooling)
 ```
 

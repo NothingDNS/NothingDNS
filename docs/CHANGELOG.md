@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Built with Go 1.27.5 and `golang.org/x/net` v0.64.0**: they fix the six vulnerabilities `govulncheck` reported in code the server calls (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052). Releases up to and including 1.5.0 are built with the affected versions. `golang.org/x/sys`, `x/crypto` and `x/text` moved along with them.
+
 ### Fixed
 
 - **A dead upstream failed queries although another one was healthy**: with plain `upstream.servers`, a query went to one server only. A server counts as healthy until its third consecutive failure, so when it went down the queries that hit it got SERVFAIL (or a stale answer) while the other servers were working. A failed query is now retried once on another healthy server, chosen by the same strategy. A server that does not answer at all still costs its UDP and TCP timeouts first.

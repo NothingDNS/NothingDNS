@@ -39,22 +39,22 @@
 go mod init github.com/nothingdns/nothingdns
 ```
 
-The root module requires Go 1.26.9, is built with toolchain 1.27.4, and keeps the runtime dependency set intentionally small.
+The root module requires Go 1.26.9, is built with toolchain 1.27.5, and keeps the runtime dependency set intentionally small.
 
 ```go
 module github.com/nothingdns/nothingdns
 
 go 1.26.9
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
     github.com/quic-go/quic-go v0.60.0
-    go.opentelemetry.io/otel v1.45.0
-    go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.45.0
-    go.opentelemetry.io/otel/sdk v1.45.0
-    go.opentelemetry.io/otel/trace v1.45.0
-    golang.org/x/sys v0.48.0
+    go.opentelemetry.io/otel v1.47.0
+    go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
+    go.opentelemetry.io/otel/sdk v1.47.0
+    go.opentelemetry.io/otel/trace v1.47.0
+    golang.org/x/sys v0.50.0
 )
 ```
 
