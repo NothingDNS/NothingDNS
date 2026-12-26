@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -13,11 +14,13 @@ import (
 	"github.com/nothingdns/nothingdns/internal/blocklist"
 	"github.com/nothingdns/nothingdns/internal/cache"
 	"github.com/nothingdns/nothingdns/internal/config"
+	"github.com/nothingdns/nothingdns/internal/dnscookie"
 	"github.com/nothingdns/nothingdns/internal/filter"
 	"github.com/nothingdns/nothingdns/internal/metrics"
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/rpz"
 	"github.com/nothingdns/nothingdns/internal/transfer"
+	"github.com/nothingdns/nothingdns/internal/zone"
 )
 
 // startMetricsScrape gives h a collector that serves on loopback and returns a
@@ -151,6 +154,83 @@ func TestResponsesTotalCountsWhatWasSent(t *testing.T) {
 			},
 			query: func(t *testing.T) *protocol.Message { return newTestQuery(t, "example.com.", protocol.TypeAXFR) },
 			want:  0,
+		},
+		{
+			name:   "IXFR",
+			client: "10.0.0.1",
+			proto:  "tcp",
+			setup: func(t *testing.T, h *integratedHandler) {
+				h.transfer.IXFRServer = newDoTTransferTestHandler().transfer.IXFRServer
+			},
+			query: func(t *testing.T) *protocol.Message {
+				q := newTestQuery(t, "example.com.", protocol.TypeIXFR)
+				q.Authorities = []*protocol.ResourceRecord{{
+					Name: ttlName(t, "example.com."), Type: protocol.TypeSOA, Class: protocol.ClassIN, TTL: 300,
+					Data: &protocol.RDataSOA{Serial: 1, MName: ttlName(t, "ns1.example.com."), RName: ttlName(t, "admin.example.com.")},
+				}}
+				return q
+			},
+			want: 0,
+		},
+		{
+			name: "NOTIFY from a server that is no master",
+			setup: func(t *testing.T, h *integratedHandler) {
+				h.transfer.NotifyHandler = transfer.NewNOTIFYSlaveHandler(h.zones)
+			},
+			query: func(t *testing.T) *protocol.Message {
+				q := newTestQuery(t, "example.com.", protocol.TypeSOA)
+				q.Header.Flags.Opcode = protocol.OpcodeNotify
+				return q
+			},
+			want: 5,
+		},
+		{
+			name: "TSIG-signed UPDATE",
+			setup: func(t *testing.T, h *integratedHandler) {
+				h.zoneManager = zone.NewManager()
+				ddns := transfer.NewDynamicDNSHandler(h.zones)
+				ddns.SetZonesMu(&h.zonesMu)
+				keys := transfer.NewKeyStore()
+				keys.AddKey(tsigQueryKey())
+				ddns.SetKeyStore(keys)
+				ddns.AllowKeyUpdate(tsigQueryKey().Name, "example.com.")
+				h.transfer.DDNSHandler = ddns
+			},
+			query: func(t *testing.T) *protocol.Message {
+				q := newTestQuery(t, "example.com.", protocol.TypeSOA)
+				q.Header.Flags = protocol.Flags{Opcode: protocol.OpcodeUpdate}
+				q.Authorities = []*protocol.ResourceRecord{{
+					Name: ttlName(t, "new.example.com."), Type: protocol.TypeA, Class: protocol.ClassIN, TTL: 300,
+					Data: &protocol.RDataA{Address: [4]byte{192, 0, 2, 9}},
+				}}
+				rr, err := transfer.SignMessage(q, tsigQueryKey(), 300)
+				if err != nil {
+					t.Fatal(err)
+				}
+				q.Additionals = append(q.Additionals, rr)
+				return q
+			},
+			want: 0,
+		},
+		{
+			name: "BADCOOKIE",
+			setup: func(t *testing.T, h *integratedHandler) {
+				jar, err := dnscookie.NewCookieJar(time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.cookieJar = jar
+			},
+			query: func(t *testing.T) *protocol.Message {
+				q := newTestQuery(t, "www.example.com.", protocol.TypeA)
+				q.SetEDNS0(1232, false)
+				stale := make([]byte, 16)
+				stale[0] = 1
+				binary.BigEndian.PutUint32(stale[4:8], uint32(time.Now().Unix()))
+				q.GetOPT().Data.(*protocol.RDataOPT).AddOption(protocol.OptionCodeCookie, append([]byte("clientck"), stale...))
+				return q
+			},
+			want: protocol.RcodeBadCookie,
 		},
 	}
 	for _, tt := range tests {
