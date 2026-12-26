@@ -30,8 +30,8 @@ Notlar:
   - Liste beklenen bölümün mapping/skaler olarak yazılması (ör. `acl:`
     altında `- ` olmadan `name:`) → `expected a list of "- key: value" items`.
   - Sıfır veya negatif süre: `resolution.timeout`,
-    `dnssec.signing.signature_validity`, `cookie.secret_rotation`
-    (`must be positive`). Süreler Go formatındadır (`300ms`, `30s`, `5m`,
+    `dnssec.signing.signature_validity`, `cookie.secret_rotation`,
+    `shutdown_timeout` (`must be positive`). Süreler Go formatındadır (`300ms`, `30s`, `5m`,
     `168h`); **`d` birimi yoktur** — `7d` değil `168h` yazın.
   - Bilinmeyen ACL `types` değeri (aşağıdaki [ACL tip tablosu](#acl)).
 - **IPv6 değerleri**: `::`, `::1`, `fe80::`, `2001:db8::`, `::1/128`,
@@ -184,7 +184,7 @@ LRU cache ayarları.
 | `format` | string | `text` | evet | `text` veya `json` |
 | `output` | string | `stdout` | hayır | `stdout`, `stderr` veya mutlak dosya yolu (ekleme kipinde açılır; logrotate ile `copytruncate` kullanın) |
 | `query_log` | bool | `false` | hayır (audit logger başlangıçta açılır) | Sorgu audit log'unu etkinleştir |
-| `query_log_file` | string | "" | hayır | Sorgu log dosyası, mutlak yol (boş = stdout) |
+| `query_log_file` | string | "" | hayır | Sorgu log dosyası, mutlak yol (boş = stdout). Ekleme kipinde açılır ve yeniden açılmaz; logrotate ile `copytruncate` kullanın |
 
 ## `metrics`
 
@@ -636,7 +636,7 @@ hiçbir kurala uymaz (kural varsa `REFUSED`).
 
 | Alan | Tip | Varsayılan | Hot-reload | Açıklama |
 |---|---|---|---|---|
-| `memory_limit_mb` | int | `0` | hayır | Bellek üst sınırı (0 = sınırsız); aşımda cache eviction |
+| `memory_limit_mb` | int | `0` | hayır | Bellek üst sınırı (0 = sınırsız). Heap kullanımı 10 saniyede bir ölçülür: %80'e ulaşınca cache'in yarısı bir kez atılır, %95'e ulaşınca cache tamamen boşaltılır; boşaltma kullanımı düşürdüyse ve cache yeniden dolup sınırı aşarsa tekrarlanır |
 | `shutdown_timeout` | duration | `30s` | evet (kapanış anında son yüklenen config'ten okunur) | Graceful shutdown'da in-flight sorgu için bekleme süresi |
 
 ## Tam Örnek

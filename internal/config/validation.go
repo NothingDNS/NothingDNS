@@ -54,7 +54,8 @@ func appendDurationValidation(errors []string, prefix, field, value string) []st
 // whose runtime consumer breaks on a zero or negative value instead of
 // falling back to a default (F187): a negative resolution.timeout expires
 // every iterative query's context up front (all recursion SERVFAILs), a
-// non-positive signature_validity signs RRSIGs that are already expired, and
+// non-positive signature_validity signs RRSIGs that are already expired, a
+// non-positive shutdown_timeout skips the graceful shutdown (F935), and
 // a non-positive cookie secret_rotation rotates the secret on every reply so
 // issued server cookies stop validating.
 func appendPositiveDurationValidation(errors []string, prefix, field, value string) []string {
@@ -355,7 +356,7 @@ func (c *Config) validateServer() []string {
 	if c.Server.TCPWorkers < 0 {
 		errors = append(errors, "server: tcp_workers cannot be negative")
 	}
-	errors = appendDurationValidation(errors, "server", "shutdown_timeout", c.ShutdownTimeout)
+	errors = appendPositiveDurationValidation(errors, "server", "shutdown_timeout", c.ShutdownTimeout)
 
 	return errors
 }

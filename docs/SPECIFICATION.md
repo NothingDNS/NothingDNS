@@ -1163,9 +1163,9 @@ comments; no anchors/aliases or multi-line strings). No external YAML library.
 Loading fails loudly instead of falling back to defaults: tab indentation,
 unknown double-quote escapes, invalid booleans, list sections written as a
 mapping, duplicate keys, non-positive `resolution.timeout` /
-`dnssec.signing.signature_validity` / `cookie.secret_rotation`, and unknown ACL
-query types are errors. Durations use Go syntax (`30s`, `5m`, `168h`; no `d`
-unit). Field reference: [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md).
+`dnssec.signing.signature_validity` / `cookie.secret_rotation` /
+`shutdown_timeout`, and unknown ACL query types are errors. Durations use Go
+syntax (`30s`, `5m`, `168h`; no `d` unit). Field reference: [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md).
 
 ### 12.2 Example Configuration
 
