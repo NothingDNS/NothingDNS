@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -663,54 +664,37 @@ func (lb *LoadBalancer) queryWithFailover(target *Target, msg *protocol.Message)
 	// Try failover to another target
 	atomic.AddUint64(&lb.failoverCount, 1)
 
-	// Select a different target, passing over those whose circuit breaker is
-	// open: another one may still answer (F921).
+	// Ask a different target, passing over those whose circuit breaker is
+	// open: another one may still answer (F921). There is no blocking sleep
+	// here: the breaker keeps a failing server from being hammered.
 	tried := []string{target.Address}
-	var failoverTarget *Target
-	var failoverCB *circuitBreaker
 	for {
-		candidate, selectErr := lb.selectTargetExcluding(tried...)
-		if selectErr != nil || slices.Contains(tried, candidate.Address) {
+		failoverTarget, selectErr := lb.selectTargetExcluding(tried...)
+		if selectErr != nil || slices.Contains(tried, failoverTarget.Address) {
 			return nil, fmt.Errorf("query failed and no failover available: %w", err)
 		}
-		failoverCB = lb.getOrCreateCircuitBreaker(candidate.Address)
-		if failoverCB.shouldAllow() {
-			failoverTarget = candidate
-			break
+		resp, retryErr := lb.queryTarget(failoverTarget, msg)
+		if retryErr == nil {
+			return resp, nil
 		}
-		tried = append(tried, candidate.Address)
-	}
-
-	// Note: No blocking sleep here - we fail fast to the failover target
-	// The circuit breaker will prevent hammering a failing server
-
-	// Retry with failover target
-	resp, retryErr := lb.queryUDP(failoverTarget.Address, msg)
-	if retryErr != nil {
-		if resp != nil {
-			resp.Release()
-			resp = nil
+		if !errors.Is(retryErr, errCircuitOpen) {
+			return nil, fmt.Errorf("query failed on primary and failover: %w", retryErr)
 		}
-		util.Warnf("loadbalancer failover UDP failed for %s: %v, trying TCP", failoverTarget.Address, retryErr)
-		resp, retryErr = lb.queryTCP(failoverTarget.Address, msg)
+		tried = append(tried, failoverTarget.Address)
 	}
-
-	if retryErr != nil {
-		failoverCB.recordFailure()
-		return nil, fmt.Errorf("query failed on primary and failover: %w", retryErr)
-	}
-
-	failoverCB.recordSuccess()
-	return resp, nil
 }
 
-// queryTarget sends the query to the selected target, UDP first and then TCP,
+// errCircuitOpen reports that a target was not asked because its circuit
+// breaker is open.
+var errCircuitOpen = errors.New("circuit breaker open")
+
+// queryTarget sends the query to one target, UDP first and then TCP,
 // and records the outcome in its circuit breaker and health state. With the
 // breaker open nothing is sent and nothing is recorded.
 func (lb *LoadBalancer) queryTarget(target *Target, msg *protocol.Message) (*protocol.Message, error) {
 	cb := lb.getOrCreateCircuitBreaker(target.Address)
 	if !cb.shouldAllow() {
-		return nil, fmt.Errorf("circuit breaker open for %s", target.Address)
+		return nil, fmt.Errorf("%w for %s", errCircuitOpen, target.Address)
 	}
 
 	// Try UDP first

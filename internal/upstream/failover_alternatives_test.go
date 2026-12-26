@@ -112,3 +112,46 @@ func TestLoadBalancerFailsOverToAnotherAnycastGroup(t *testing.T) {
 		}
 	}
 }
+
+// F924: a failed query on the failover target was recorded in its circuit
+// breaker only, so a dead target kept counting as healthy.
+func TestLoadBalancerFailoverTargetHealth(t *testing.T) {
+	dead1, dead2 := deadUpstreamAddr(t), deadUpstreamAddr(t)
+
+	t.Run("standalone", func(t *testing.T) {
+		first := &Server{Address: dead1, healthy: true}
+		second := &Server{Address: dead2, healthy: true}
+		lb := newFailoverTestLB([]*Server{first, second}, Fastest)
+		for i := 1; i <= 3; i++ {
+			if _, err := lb.queryWithFailover(&Target{Type: "standalone", Address: dead1, Server: first}, newTestQuery2(uint16(i))); err == nil {
+				t.Fatal("query to two dead servers succeeded")
+			}
+			if first.failCount != i || second.failCount != i {
+				t.Fatalf("after %d queries failCount = %d and %d, want one strike each per query", i, first.failCount, second.failCount)
+			}
+		}
+		if second.IsHealthy() {
+			t.Fatal("failover target still healthy after three failures")
+		}
+	})
+
+	t.Run("anycast", func(t *testing.T) {
+		group := NewAnycastGroup("10.0.0.1", time.Minute, time.Second)
+		first, second := anycastBackendAt(t, dead1), anycastBackendAt(t, dead2)
+		for _, b := range []*AnycastBackend{first, second} {
+			if err := group.AddBackend(b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lb := newFailoverTestLB(nil, Fastest)
+		lb.anycastGroups[group.AnycastIP] = group
+		for i := 1; i <= 3; i++ {
+			if _, err := lb.queryWithFailover(&Target{Type: "anycast", Address: first.Address(), Backend: first}, newTestQuery2(uint16(i))); err == nil {
+				t.Fatal("query to two dead backends succeeded")
+			}
+		}
+		if second.IsHealthy() {
+			t.Fatal("failover backend still healthy after three failures")
+		}
+	})
+}

@@ -26,16 +26,10 @@ func TestTruncatedUDPFallbackReleasesResponse(t *testing.T) {
 			end:    "return c.queryTCP(server, msg)",
 		},
 		{
-			name:   "load balancer primary",
+			name:   "load balancer",
 			source: loadBalancerSource,
 			start:  "resp, err := lb.queryUDP(target.Address, msg)",
 			end:    "resp, err = lb.queryTCP(target.Address, msg)",
-		},
-		{
-			name:   "load balancer failover",
-			source: loadBalancerSource,
-			start:  "resp, retryErr := lb.queryUDP(failoverTarget.Address, msg)",
-			end:    "resp, retryErr = lb.queryTCP(failoverTarget.Address, msg)",
 		},
 	}
 
