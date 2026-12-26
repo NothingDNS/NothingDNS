@@ -1001,6 +1001,7 @@ func TestHandleSlaveZones_WithSyncedZone(t *testing.T) {
 	for name, sz := range zones {
 		sz.UpdateZone(&zone.Zone{
 			Origin: name,
+			SOA:    &zone.SOARecord{Serial: 2024010101},
 			Records: map[string][]zone.Record{
 				"www." + name: {
 					{Type: "A", TTL: 300, RData: "10.0.0.1"},

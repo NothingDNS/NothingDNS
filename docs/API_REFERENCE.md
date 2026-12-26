@@ -1596,8 +1596,8 @@ curl -s http://127.0.0.1:8080/api/v1/zones/transfers -H "Authorization: Bearer $
 }
 ```
 
-`status` is `synced` once a transfer has produced zone data, otherwise
-`pending`. `masters` is a comma-separated string. `last_transfer` is omitted
+`status` is `synced` while the zone is served; it is `pending` before the first
+successful transfer and after the zone has expired (SOA EXPIRE). `masters` is a comma-separated string. `last_transfer` is omitted
 before the first transfer. `slave_zones` is `[]` when none are configured.
 
 ---

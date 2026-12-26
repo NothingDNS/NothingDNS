@@ -102,8 +102,12 @@ func (s *Server) handleSlaveZones(w http.ResponseWriter, r *http.Request) {
 			records := 0
 			// GetZone reads the pointer under the slave zone's lock: a
 			// completing transfer replaces it concurrently (F483).
-			if z := sz.GetZone(); z != nil {
+			// A new slave zone holds an empty zone, and an expired one keeps
+			// its old data: neither is served, so neither is synced (F951).
+			if sz.IsServable() {
 				status = "synced"
+			}
+			if z := sz.GetZone(); z != nil {
 				z.RLock()
 				for _, recs := range z.Records {
 					records += len(recs)

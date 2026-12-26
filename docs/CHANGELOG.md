@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An expired secondary zone could stay down until a restart**: when a zone listed in `slave_zones` expired and its primary had been rebuilt with a lower serial, every transfer was refused as outdated although the expired copy was no longer served. An expired zone is now fetched in full and any serial is accepted. Before expiry a lower serial is still refused.
 - **A change could wait on a primary that was behind** (`slave_zones[].masters` with several entries): a refresh ended at the first primary that answered, even if it had nothing new, so a change announced by another primary was not fetched until the first one had it. The other primaries are now asked too.
 - **A secondary waited out the transfer timeout when it was up to date**: if the primary kept the connection open, each "no change" answer took `slave_zones[].timeout` (30 seconds by default), and new NOTIFYs and a shutdown had to wait for it. The answer now ends the transfer at once.
+- **Secondary zones without data were listed as "synced"**: the API (`GET /api/v1/zones/transfers`) and the dashboard now show `pending` for a zone that was never transferred or has expired.
 
 ### Deprecated
 
