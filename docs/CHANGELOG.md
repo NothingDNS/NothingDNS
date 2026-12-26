@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A full disk could merge two query log entries**: when a write stopped partway, the next entry continued on the same line. It now starts on its own line.
 - **A dynamic update could be served but not saved**: when the response to the first UPDATE after a start or reload could not be sent (the client had reset its connection), the change was applied in memory but not written to disk or to the IXFR journal until a later UPDATE. A restart before that lost it. Raft clusters were not affected.
 - **Query log entries of one request had different `req=` values**: the entries of a transfer, NOTIFY or UPDATE now carry the same value as the query entry of that request, and so do the matching server log lines.
+- **Secondaries could permanently miss a change made through the API**: only dynamic updates are recorded for incremental transfers (IXFR). When a record was changed through the API, the dashboard or a zone-file reload between two dynamic updates, a secondary that had not yet fetched it was sent the two updates without that change, and counted as up to date. It now gets the full zone. Upgrading does not repair a secondary that already missed a change: change any record on the primary through the API or the dashboard once, and the secondaries fetch the full zone.
+- **Dynamic updates of record types without a name (`TYPE65280`) did not reach secondaries over IXFR**: such a record was left out of the incremental transfer. It is now included, and a recorded change that cannot be sent leads to a full transfer instead of being skipped.
+- **Incremental transfers left an outdated ZONEMD digest on secondaries** (`zonemd: true`): the new digest was not part of the transfer, so a secondary that checks it would find the zone invalid. Such zones are now always transferred in full.
 
 ### Deprecated
 

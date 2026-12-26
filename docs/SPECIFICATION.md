@@ -535,7 +535,9 @@ the data:
 - Incremental zone transfer
 - Difference sequences (old SOA → changes → new SOA)
 - Journal-based (Dynamic DNS updates create journal entries)
-- Fallback to AXFR if journal insufficient
+- Fallback to AXFR if journal insufficient: changes made any other way (API edit,
+  zone-file reload) are not journaled, so a client whose version lies before one
+  of them gets the full zone, as does any client of a zone with a ZONEMD record
 
 ### 7.2a Transfers of signed zones
 - A zone the server signs online (`dnssec.signing`) is transferred signed:

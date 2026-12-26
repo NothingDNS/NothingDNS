@@ -892,41 +892,7 @@ func (s *XoTServer) buildIncrementalIXFR(entries []*IXFRJournalEntry, z *zone.Zo
 		return s.generateAXFRRecordsLocked(z)
 	}
 
-	// A journal entry is only a usable next version for the client when the
-	// entry immediately before the first newer one ends exactly at the
-	// client's serial:
-	//
-	//   startIdx > 0  -> the preceding entry's post-change Serial must equal
-	//                    clientSerial.
-	//   startIdx == 0 -> the client is at (or before) the oldest retained
-	//                    entry, whose PRE-change OldSerial bounds it. A client
-	//                    older than that is not covered: the journal was
-	//                    trimmed (RecordChange's maxJournalSize) or never
-	//                    spanned that far, so the changes between the client
-	//                    and entries[0] are gone. Building a delta from
-	//                    entries[0] applies the wrong diff onto the wrong base
-	//                    version and silently corrupts the secondary.
-	//
-	// The previous guard was `startIdx > 0 && entries[startIdx-1].Serial !=
-	// clientSerial`, which is vacuous when startIdx == 0 — precisely the
-	// uncovered case. Mirror IXFRServer.generateIncrementalIXFR (ixfr.go),
-	// which already answers a full AXFR here per RFC 1995 §4 / RFC 5936 §4.2.
-	uncovered := false
-	switch {
-	case startIdx > 0:
-		uncovered = entries[startIdx-1].Serial != clientSerial
-	default:
-		uncovered = entries[0].OldSerial != clientSerial
-	}
-	// The delta must also END at the serial the response announces. A zone
-	// change that was not journalled (API record edit, zone-file reload)
-	// leaves the journal tail behind z.SOA.Serial; a delta stopping at the
-	// tail but framed with the current SOA would mark the secondary as current
-	// while it lacks those changes (F225).
-	if !uncovered && entries[len(entries)-1].Serial != z.SOA.Serial {
-		uncovered = true
-	}
-	if uncovered {
+	if journalCovers(entries, startIdx, clientSerial, z) != nil {
 		// Gap in journal — fall back to AXFR
 		return s.generateAXFRRecordsLocked(z)
 	}
@@ -979,7 +945,7 @@ func (s *XoTServer) buildIncrementalIXFR(entries []*IXFRJournalEntry, z *zone.Zo
 		for _, del := range entry.Deleted {
 			rr, err := s.changeToRR(del)
 			if err != nil {
-				continue
+				return s.generateAXFRRecordsLocked(z) // an incomplete delta (F946)
 			}
 			records = append(records, rr)
 		}
@@ -1006,7 +972,7 @@ func (s *XoTServer) buildIncrementalIXFR(entries []*IXFRJournalEntry, z *zone.Zo
 		for _, add := range entry.Added {
 			rr, err := s.changeToRR(add)
 			if err != nil {
-				continue
+				return s.generateAXFRRecordsLocked(z) // an incomplete delta (F946)
 			}
 			records = append(records, rr)
 		}

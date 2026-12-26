@@ -350,42 +350,8 @@ func (s *IXFRServer) generateIncrementalIXFR(z *zone.Zone, clientSerial uint32) 
 	if startIdx == -1 {
 		return nil, fmt.Errorf("client serial %d not in journal range", clientSerial)
 	}
-
-	// Check if we have all changes from client serial to current.
-	//
-	// The journal covers the client's serial only when the entry immediately
-	// before the first newer entry starts exactly at the client serial:
-	//
-	//   startIdx > 0  -> the preceding entry's post-change Serial must equal
-	//                   clientSerial.
-	//   startIdx == 0 -> the client is at (or before) the oldest retained
-	//                   entry, whose PRE-change OldSerial bounds it. A client
-	//                   older than that is not covered: the journal was trimmed
-	//                   at maxJournalSize (RecordChange) or never spanned that
-	//                   far, so the changes between the client and journal[0]
-	//                   are gone. Building a delta from journal[0] would apply
-	//                   the wrong diff onto the wrong base version and silently
-	//                   corrupt the secondary.
-	//
-	// In the uncovered case we return an error so HandleIXFR falls back to a
-	// full AXFR (RFC 1995 §4 / RFC 5936 §4.2) — the only correct answer.
-	uncovered := false
-	switch {
-	case startIdx > 0:
-		uncovered = journal[startIdx-1].Serial != clientSerial
-	default:
-		uncovered = journal[0].OldSerial != clientSerial
-	}
-	if uncovered {
-		return nil, fmt.Errorf("journal doesn't cover client serial %d", clientSerial)
-	}
-	// The delta must end at the serial the response is framed with. A zone
-	// change that was not journalled (API record edit, zone-file reload)
-	// leaves the journal tail behind z.SOA.Serial; serving the shorter delta
-	// under the current SOA marks the secondary current while it lacks those
-	// changes, so fall back to AXFR (F225).
-	if tail := journal[len(journal)-1]; tail.Serial != z.SOA.Serial {
-		return nil, fmt.Errorf("journal ends at serial %d, zone is at %d", tail.Serial, z.SOA.Serial)
+	if err := journalCovers(journal, startIdx, clientSerial, z); err != nil {
+		return nil, err
 	}
 
 	origin, err := protocol.ParseName(z.Origin)
@@ -429,8 +395,7 @@ func (s *IXFRServer) generateIncrementalIXFR(z *zone.Zone, clientSerial uint32) 
 		for _, del := range entry.Deleted {
 			rr, err := s.changeToRR(del)
 			if err != nil {
-				util.Warnf("ixfr: skipping deleted record %s/%d: %v", del.Name, del.Type, err)
-				continue
+				return nil, fmt.Errorf("journaled deletion of %s/%d: %w", del.Name, del.Type, err)
 			}
 			records = append(records, rr)
 		}
@@ -443,8 +408,7 @@ func (s *IXFRServer) generateIncrementalIXFR(z *zone.Zone, clientSerial uint32) 
 		for _, add := range entry.Added {
 			rr, err := s.changeToRR(add)
 			if err != nil {
-				util.Warnf("ixfr: skipping added record %s/%d: %v", add.Name, add.Type, err)
-				continue
+				return nil, fmt.Errorf("journaled addition of %s/%d: %w", add.Name, add.Type, err)
 			}
 			records = append(records, rr)
 		}
@@ -454,6 +418,38 @@ func (s *IXFRServer) generateIncrementalIXFR(z *zone.Zone, clientSerial uint32) 
 	records = append(records, soaRR)
 
 	return records, nil
+}
+
+// journalCovers returns nil when the journal entries from startIdx on, the
+// first one newer than clientSerial, describe the whole change from the
+// client's version to z's current one. Otherwise a delta would leave the
+// secondary at the current serial with a different zone, and only a full zone
+// is a correct answer (RFC 1995 §4). The caller holds z's read lock.
+//
+// Only Dynamic DNS updates are journaled, so an API record edit or a zone-file
+// reload leaves a gap, and old entries are trimmed. The entries must therefore
+// start at the client's serial, each continue where the one before it ended
+// (F945), and end at the serial the response announces (F225).
+func journalCovers(journal []*IXFRJournalEntry, startIdx int, clientSerial uint32, z *zone.Zone) error {
+	// The digest of a ZONEMD record changes with every update (RFC 8976 §3)
+	// but is not journaled: the secondary would keep the old one (F947).
+	if z.ZONEMD != nil {
+		return fmt.Errorf("the journal does not hold the changes of the ZONEMD record")
+	}
+	serial := clientSerial
+	for i, entry := range journal[startIdx:] {
+		if entry == nil {
+			return fmt.Errorf("journal entry %d is nil", startIdx+i)
+		}
+		if entry.OldSerial != serial {
+			return fmt.Errorf("journal has no change from serial %d to %d", serial, entry.OldSerial)
+		}
+		serial = entry.Serial
+	}
+	if serial != z.SOA.Serial {
+		return fmt.Errorf("journal ends at serial %d, zone is at %d", serial, z.SOA.Serial)
+	}
+	return nil
 }
 
 // createSOAWithSerial creates an SOA record with a specific serial number

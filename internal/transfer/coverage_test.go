@@ -1765,12 +1765,10 @@ func TestIXFRServer_generateIncrementalIXFR_DeletedInvalidChange_Extra5(t *testi
 		[]zone.RecordChange{},
 	)
 
-	records, err := server.generateIncrementalIXFR(z, 2024010101)
-	if err != nil {
-		t.Fatalf("generateIncrementalIXFR: %v", err)
-	}
-	if len(records) < 2 {
-		t.Errorf("expected at least 2 records, got %d", len(records))
+	// A delta without the record would be wrong; HandleIXFR sends the full
+	// zone on an error (F946).
+	if records, err := server.generateIncrementalIXFR(z, 2024010101); err == nil {
+		t.Errorf("a journal entry that cannot be converted was skipped: %d records", len(records))
 	}
 }
 
@@ -4630,7 +4628,8 @@ func TestXoTServer_generateIXFRRecords_WithJournal_Incremental(t *testing.T) {
 					Timestamp: time.Now(),
 				},
 				{
-					Serial: 200,
+					OldSerial: 150,
+					Serial:    200,
 					Added: []zone.RecordChange{
 						{Name: "mail.example.com.", Type: protocol.TypeA, TTL: 3600, RData: "10.0.0.2"},
 					},

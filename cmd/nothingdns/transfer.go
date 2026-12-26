@@ -1132,10 +1132,10 @@ func (h *integratedHandler) processUpdateEventsFrom(updateChan <-chan *transfer.
 				// the operations below cannot describe it (IXFR dropped
 				// those deletions and secondaries kept the records).
 				for _, r := range req.Diff.Removed {
-					deleted = append(deleted, zone.RecordChange{Name: r.Name, Type: protocol.StringToType[strings.ToUpper(r.Type)], TTL: r.TTL, RData: r.RData})
+					deleted = append(deleted, zone.RecordChange{Name: r.Name, Type: protocol.RecordTypeFromText(r.Type), TTL: r.TTL, RData: r.RData})
 				}
 				for _, r := range req.Diff.Added {
-					added = append(added, zone.RecordChange{Name: r.Name, Type: protocol.StringToType[strings.ToUpper(r.Type)], TTL: r.TTL, RData: r.RData})
+					added = append(added, zone.RecordChange{Name: r.Name, Type: protocol.RecordTypeFromText(r.Type), TTL: r.TTL, RData: r.RData})
 				}
 			} else {
 				for _, op := range req.Updates {

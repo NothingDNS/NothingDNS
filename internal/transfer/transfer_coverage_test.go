@@ -1651,14 +1651,10 @@ func TestIXFRServer_generateIncrementalIXFR_InvalidChangeInAdded(t *testing.T) {
 		[]zone.RecordChange{},
 	)
 
-	// This should succeed because changeToRR errors are silently skipped (continue)
-	records, err := server.generateIncrementalIXFR(z, 2024010101)
-	if err != nil {
-		t.Fatalf("generateIncrementalIXFR() error = %v", err)
-	}
-	// Should still have SOA records even though the A record was skipped
-	if len(records) < 2 {
-		t.Errorf("Expected at least 2 SOA records, got %d", len(records))
+	// A delta without the record would be wrong; HandleIXFR sends the full
+	// zone on an error (F946).
+	if records, err := server.generateIncrementalIXFR(z, 2024010101); err == nil {
+		t.Errorf("a journal entry that cannot be converted was skipped: %d records", len(records))
 	}
 }
 
