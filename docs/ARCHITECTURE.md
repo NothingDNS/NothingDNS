@@ -936,7 +936,7 @@ graph LR
 
 - Query audit logging
 - Reload audit logging
-- File output with rotation support
+- File output in append mode (rotate with logrotate `copytruncate`)
 
 ### Memory Monitoring
 

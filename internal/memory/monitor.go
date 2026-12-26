@@ -115,6 +115,9 @@ type Monitor struct {
 	mu    sync.RWMutex
 	state State
 	stats Stats
+	// clearHelped is set when clearing the cache brought usage below the
+	// critical level. Only the goroutine that runs check uses it.
+	clearHelped bool
 
 	lifecycleMu sync.Mutex
 	enabled     atomic.Bool
@@ -257,8 +260,10 @@ func (m *Monitor) check() {
 	m.stats = stats
 	m.mu.Unlock()
 
-	// Take action on state transitions
-	if newState != oldState {
+	// Take action on state transitions. While critical, clear again if that
+	// helped last time: the cache has refilled since (F938). If it did not
+	// help, something else uses the memory and the cache is left alone.
+	if newState != oldState || newState == StateCritical && m.clearHelped {
 		m.handleStateChange(oldState, newState, usagePct)
 	}
 }
@@ -274,6 +279,9 @@ func (m *Monitor) handleStateChange(oldState, newState State, usagePct float64) 
 			m.evictor.Clear()
 		}
 		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		m.clearHelped = float64(ms.HeapAlloc)/float64(m.config.LimitBytes)*100 < m.config.CriticalPct
 
 	case StateWarning:
 		util.Warnf("memory: WARNING - usage %.1f%% of limit (%d/%d bytes), evicting 50%% of cache",
