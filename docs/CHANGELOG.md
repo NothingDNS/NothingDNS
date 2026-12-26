@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Built with Go 1.27.5 and `golang.org/x/net` v0.64.0**: they fix the six vulnerabilities `govulncheck` reported in code the server calls (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052). Releases up to and including 1.5.0 are built with the affected versions. `golang.org/x/sys`, `x/crypto` and `x/text` moved along with them.
+- **Dashboard build tools updated**: Vite 8.4.6, and the `parse5` and `semver` packages used by the build and tests, clear all `npm audit` findings. They affected the development server and tooling, not the dashboard that is served.
 
 ### Fixed
 
