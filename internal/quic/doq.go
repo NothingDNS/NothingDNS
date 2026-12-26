@@ -219,7 +219,7 @@ func NewDoQServerWithConfig(addr string, handler DoQHandler, tlsConfig *tls.Conf
 	if config == nil {
 		config = &quic.Config{
 			MaxIncomingStreams:    DoQMaxStreamsPerConnection,
-			MaxIncomingUniStreams: 0, // DoQ doesn't use unidirectional streams
+			MaxIncomingUniStreams: -1, // DoQ doesn't use unidirectional streams (0 would mean 100)
 			MaxIdleTimeout:        DoQConnectionIdleTimeout,
 		}
 	}
@@ -436,8 +436,8 @@ func (s *DoQServer) handleConnection(conn *quic.Conn, ip string) {
 func (s *DoQServer) handleStream(conn *quic.Conn, stream *quic.Stream) {
 	defer s.wg.Done()
 	// DOQ_NO_ERROR (0x0) per RFC 9250 §4.3. Cancels are cleanup for error/
-	// panic paths; after a clean response + stream.Close() they would emit
-	// gratuitous STOP_SENDING/RESET_STREAM frames.
+	// panic paths; after a clean response + stream.Close() only the receive
+	// side is let go of (see the end of this function).
 	streamDone := false
 	defer func() {
 		if r := recover(); r != nil {
@@ -505,6 +505,13 @@ func (s *DoQServer) handleStream(conn *quic.Conn, stream *quic.Stream) {
 		return
 	}
 	streamDone = true
+
+	// The query was read by its length, so the client's FIN may still be
+	// unread or on its way. Let go of the receive side: until then the stream
+	// counts against the client's limit, and a connection stopped answering
+	// after DoQMaxStreamsPerConnection queries (F936). quic-go sends
+	// STOP_SENDING only when the FIN did not come with the query.
+	stream.CancelRead(0x00)
 }
 
 // Stop gracefully shuts down the DoQ server.
