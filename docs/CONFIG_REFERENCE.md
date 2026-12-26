@@ -388,7 +388,10 @@ slave_zones:
 ```
 
 AXFR/IXFR ile master'dan zone alıp barındırma (secondary). `masters` sırayla
-denenir; ilk başarılı olan kullanılır. `tsig_key_name` + `tsig_secret` birlikte
+denenir; daha yeni bir seri numarası veren ilk master'da durulur. Bir master
+erişilemezse ya da elindeki zone daha yeni değilse sıradakine sorulur; NOTIFY
+daha da yeni bir seri numarası bildirdiyse ona ulaşılana kadar devam edilir.
+En az bir master yanıt verdiyse yenileme başarılı sayılır. `tsig_key_name` + `tsig_secret` birlikte
 verilirse transfer istekleri TSIG ile imzalanır (anahtar adı büyük/küçük harf
 duyarsız, sondaki nokta isteğe bağlı; aynı adın farklı slave zone'larda farklı
 secret ile kullanılması doğrulama hatasıdır).
@@ -408,7 +411,9 @@ SOA alanları zamanlamayı belirler: başarıdan REFRESH sonra yeniden kontrol
 sınırlanır: REFRESH 30 sn–28 gün, RETRY 30 sn–14 gün, EXPIRE en az
 REFRESH+RETRY. Son başarılı yenilemeden bu yana EXPIRE dolarsa zone **artık
 sunulmaz** (sorgular yerel zone gibi yanıtlanmaz) ve sonraki başarılı
-yenilemede yeniden sunulur. Henüz hiç transfer edilmemiş (SOA'sız) bir slave
+yenilemede yeniden sunulur. Süresi dolan kopya geçersiz sayılır: zone baştan
+(AXFR) alınır ve master'ın seri numarası eskisinden küçük olsa da kabul edilir.
+Süre dolmadan önce daha küçük bir seri numarası reddedilir. Henüz hiç transfer edilmemiş (SOA'sız) bir slave
 zone da sunulmaz.
 
 **Diskte saklama:** Her başarılı transferden sonra zone

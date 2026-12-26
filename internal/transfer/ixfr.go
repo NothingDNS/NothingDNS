@@ -508,6 +508,16 @@ type IXFRClient struct {
 	server   string        // Server address (host:port)
 	keyStore *KeyStore     // TSIG keys for authentication
 	timeout  time.Duration // Connection timeout
+	// loneSOAEnds completes the transfer at a message that holds only an SOA
+	// not newer than the client's. Such a message is the up-to-date answer
+	// (RFC 1995 §2), but could also open a full zone sent one record per
+	// message; only a caller with no use for that zone may set it.
+	loneSOAEnds bool
+}
+
+// withIXFRLoneSOAEnds sets loneSOAEnds.
+func withIXFRLoneSOAEnds() IXFROption {
+	return func(c *IXFRClient) { c.loneSOAEnds = true }
 }
 
 // IXFROption configures the IXFR client
@@ -871,6 +881,15 @@ func (c *IXFRClient) receiveIXFRResponseForRequest(conn net.Conn, expectedTXID u
 		}
 
 		if tracker.done {
+			if key != nil && !hasTSIG(msg) {
+				return nil, fmt.Errorf("IXFR final response is missing TSIG")
+			}
+			break
+		}
+
+		// The up-to-date answer is complete here; a master that keeps the
+		// connection open would otherwise hold it until the timeout (F950).
+		if c.loneSOAEnds && tracker.n == 1 && tracker.upToDateCandidate {
 			if key != nil && !hasTSIG(msg) {
 				return nil, fmt.Errorf("IXFR final response is missing TSIG")
 			}

@@ -109,6 +109,10 @@ type SlaveZone struct {
 	transferring   bool
 	refreshPending bool
 	retryScheduled bool
+	// notifiedSerial is the newest serial a NOTIFY announced since the last
+	// transfer run began, if notified is set (F949).
+	notified       bool
+	notifiedSerial uint32
 	// SOA timer state (RFC 1035 §4.3.5, F412). stopTimer cancels the zone's
 	// single pending refresh-or-retry timer (retryScheduled says which);
 	// timerGen invalidates a timer callback that fired after it was replaced
@@ -147,6 +151,38 @@ func (sz *SlaveZone) releaseTransfer() {
 	defer sz.mu.Unlock()
 	sz.transferring = false
 	sz.refreshPending = false
+}
+
+// noteNotified records the serial a NOTIFY announced.
+func (sz *SlaveZone) noteNotified(serial uint32) {
+	sz.mu.Lock()
+	defer sz.mu.Unlock()
+	if !sz.notified || serialIsNewer(serial, sz.notifiedSerial) {
+		sz.notified, sz.notifiedSerial = true, serial
+	}
+}
+
+// takeNotified returns and clears the serial recorded by noteNotified.
+func (sz *SlaveZone) takeNotified() (serial uint32, ok bool) {
+	sz.mu.Lock()
+	defer sz.mu.Unlock()
+	serial, ok = sz.notifiedSerial, sz.notified
+	sz.notified = false
+	return serial, ok
+}
+
+// discardExpired gives up the serial of a zone past EXPIRE, as RFC 1034 §4.3.5
+// requires of its copy: the next transfer is a full one and any serial is
+// accepted (F948). The zone object stays, unserved, because its SOA still
+// times the retries.
+func (sz *SlaveZone) discardExpired() {
+	if !sz.Expired() {
+		return
+	}
+	sz.mu.Lock()
+	defer sz.mu.Unlock()
+	sz.LastSerial = 0
+	sz.persisted = false
 }
 
 // NewSlaveZone creates a new slave zone.
@@ -285,6 +321,7 @@ func (sm *SlaveManager) AddSlaveZone(config SlaveZoneConfig) error {
 	// Create IXFR client for this zone
 	clientOpts := []IXFROption{
 		WithIXFRTimeout(config.Timeout),
+		withIXFRLoneSOAEnds(),
 	}
 
 	if config.TSIGKeyName != "" && sm.keyStore != nil {
@@ -417,11 +454,15 @@ func (sm *SlaveManager) handleNotify(req *NOTIFYRequest) {
 	}
 
 	// Check if serial is newer using RFC 1982 serial number arithmetic. A
-	// NOTIFY without a serial hint always triggers a check (F208).
+	// NOTIFY without a serial hint always triggers a check (F208), and so does
+	// any NOTIFY for an expired zone, which has no valid copy to compare (F948).
 	lastSerial := slaveZone.GetLastSerial()
-	if !req.SerialUnknown && !serialIsNewer(req.Serial, lastSerial) {
+	if !req.SerialUnknown && !serialIsNewer(req.Serial, lastSerial) && !slaveZone.Expired() {
 		// Zone is up to date
 		return
+	}
+	if !req.SerialUnknown {
+		slaveZone.noteNotified(req.Serial)
 	}
 
 	// Perform zone transfer (coalesced with one already in flight, F204)
@@ -518,8 +559,11 @@ func (sm *SlaveManager) logTransferOutcome(zoneName string, sz *SlaveZone, err e
 	}
 }
 
-// transferOnce fetches and applies the zone, trying each configured master in
-// order until one succeeds (F203). It returns the last master's error.
+// transferOnce fetches and applies the zone, asking the configured masters in
+// order (F203). It stops at the first one that brings a newer serial, unless a
+// NOTIFY announced a still newer one: the masters need not have updated at the
+// same time (RFC 1996 §3.11, F949). The run succeeds if any master confirmed
+// or advanced the held serial; otherwise it returns the last master's error.
 func (sm *SlaveManager) transferOnce(zoneName string, slaveZone *SlaveZone) error {
 	sm.mu.RLock()
 	current, exists := sm.slaveZones[zoneName]
@@ -530,16 +574,36 @@ func (sm *SlaveManager) transferOnce(zoneName string, slaveZone *SlaveZone) erro
 		return errSlaveZoneRemoved
 	}
 
+	slaveZone.discardExpired()
+	wanted, notified := slaveZone.takeNotified()
+	held := slaveZone.GetLastSerial()
+
 	var lastErr error
+	succeeded := false
 	for i, master := range slaveZone.Config.Masters {
+		if succeeded {
+			select {
+			case <-sm.stopChan:
+				return nil
+			default:
+			}
+		}
 		// The stored client is bound to Masters[0]; other masters get their own.
 		var masterClient *IXFRClient
 		if i == 0 {
 			masterClient = client
 		}
-		if lastErr = sm.transferFromMaster(slaveZone, masterClient, master); lastErr == nil {
+		if err := sm.transferFromMaster(slaveZone, masterClient, master); err != nil {
+			lastErr = err
+			continue
+		}
+		succeeded = true
+		if now := slaveZone.GetLastSerial(); now != held && !(notified && serialIsNewer(wanted, now)) {
 			return nil
 		}
+	}
+	if succeeded {
+		return nil
 	}
 	return lastErr
 }
@@ -581,9 +645,9 @@ func (sm *SlaveManager) performIXFR(ctx context.Context, client *IXFRClient, sla
 func (sm *SlaveManager) performIXFRFrom(ctx context.Context, client *IXFRClient, slaveZone *SlaveZone, master string) ([]*protocol.ResourceRecord, error) {
 	// Create IXFR client if not provided
 	if client == nil {
-		client = NewIXFRClient(master, WithIXFRTimeout(slaveZone.Config.Timeout))
+		client = NewIXFRClient(master, WithIXFRTimeout(slaveZone.Config.Timeout), withIXFRLoneSOAEnds())
 		if sm.keyStore != nil {
-			client = NewIXFRClient(master, WithIXFRTimeout(slaveZone.Config.Timeout), WithIXFRKeyStore(sm.keyStore))
+			client = NewIXFRClient(master, WithIXFRTimeout(slaveZone.Config.Timeout), withIXFRLoneSOAEnds(), WithIXFRKeyStore(sm.keyStore))
 		}
 	}
 
