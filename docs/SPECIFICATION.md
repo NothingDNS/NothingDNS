@@ -333,6 +333,7 @@ slave_zones:
 - Forward to upstream DNS servers (Cloudflare, Google, custom)
 - Forwarding over UDP, retried over TCP when a response is truncated (no DoT or DoH upstreams)
 - Upstream health checking with failover; strategies `random` (default), `round_robin`, `fastest`
+- A query whose upstream fails (UDP, then TCP) is retried once on another healthy upstream
 - Optional anycast groups (`upstream.anycast_groups`); standalone servers listed beside them are the fallback when no anycast backend is healthy
 - One upstream set for all names: there are no per-zone forwarding rules
 

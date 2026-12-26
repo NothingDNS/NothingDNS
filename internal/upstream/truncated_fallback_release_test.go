@@ -23,7 +23,7 @@ func TestTruncatedUDPFallbackReleasesResponse(t *testing.T) {
 			name:   "client",
 			source: clientSource,
 			start:  "resp, err := c.queryUDP(server, msg)",
-			end:    "resp, err = c.queryTCP(server, msg)",
+			end:    "return c.queryTCP(server, msg)",
 		},
 		{
 			name:   "load balancer primary",

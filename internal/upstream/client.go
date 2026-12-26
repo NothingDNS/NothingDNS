@@ -265,16 +265,16 @@ func (c *Client) Query(msg *protocol.Message) (*protocol.Message, error) {
 		return nil, fmt.Errorf("no healthy upstream servers available")
 	}
 
-	// Try UDP first, fallback to TCP if truncated
-	resp, err := c.queryUDP(server, msg)
+	resp, err := c.exchange(server, msg)
 	if err != nil {
-		if resp != nil {
-			resp.Release()
-			resp = nil
+		// A server that just failed stays "healthy" until its third
+		// consecutive failure, so ask another healthy one before giving
+		// up (F920). Known-unhealthy servers are not tried: the query would
+		// only wait out their timeouts too.
+		if alt := c.selectHealthyServerExcluding(server.Address); alt != nil {
+			util.Warnf("upstream query failed for %s: %v, failing over to %s", server.Address, err, alt.Address)
+			resp, err = c.exchange(alt, msg)
 		}
-		// Try TCP as fallback
-		util.Warnf("upstream UDP query failed for %s: %v, trying TCP", server.Address, err)
-		resp, err = c.queryTCP(server, msg)
 	}
 
 	if err != nil {
@@ -287,6 +287,20 @@ func (c *Client) Query(msg *protocol.Message) (*protocol.Message, error) {
 
 	atomic.AddUint64(&c.responsesTotal, 1)
 	return resp, nil
+}
+
+// exchange sends the query to one server: UDP first, then TCP if the reply was
+// truncated or the UDP exchange failed.
+func (c *Client) exchange(server *Server, msg *protocol.Message) (*protocol.Message, error) {
+	resp, err := c.queryUDP(server, msg)
+	if err == nil {
+		return resp, nil
+	}
+	if resp != nil {
+		resp.Release()
+	}
+	util.Warnf("upstream UDP query failed for %s: %v, trying TCP", server.Address, err)
+	return c.queryTCP(server, msg)
 }
 
 // QueryContext forwards a DNS query with context for cancellation/timeout.
@@ -338,6 +352,25 @@ func (c *Client) selectServer() *Server {
 	default:
 		return c.selectRandom()
 	}
+}
+
+// selectHealthyServerExcluding applies the strategy to the healthy servers
+// other than the one at address exclude, or returns nil if there is none.
+func (c *Client) selectHealthyServerExcluding(exclude string) *Server {
+	c.mu.RLock()
+	var remaining []*Server
+	for _, s := range c.servers {
+		if s != nil && s.Address != exclude && s.IsHealthy() {
+			remaining = append(remaining, s)
+		}
+	}
+	c.mu.RUnlock()
+
+	if len(remaining) == 0 {
+		return nil
+	}
+	// The selectors read only servers and strategy.
+	return (&Client{servers: remaining, strategy: c.strategy}).selectServer()
 }
 
 // selectRandom selects a random healthy server.

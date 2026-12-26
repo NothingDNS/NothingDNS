@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A dead upstream failed queries although another one was healthy**: with plain `upstream.servers`, a query went to one server only. A server counts as healthy until its third consecutive failure, so when it went down the queries that hit it got SERVFAIL (or a stale answer) while the other servers were working. A failed query is now retried once on another healthy server, chosen by the same strategy. A server that does not answer at all still costs its UDP and TCP timeouts first.
+
 ## [1.5.0] — 2026-12-05
 
 This release also contains every change listed under 1.5.0-rc.1 below. Read its upgrade notes before upgrading from 1.4.x.
