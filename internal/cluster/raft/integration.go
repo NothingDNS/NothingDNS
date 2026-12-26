@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nothingdns/nothingdns/internal/util"
@@ -41,6 +42,10 @@ type ClusterIntegration struct {
 	// InstallSnapshot that superseded its in-flight batch (F174). Guarded
 	// by node.mu.
 	snapshotGen uint64
+
+	// booted is set once bootstrapState succeeded: only then do the zones
+	// match appliedIndex, so only then may Stop save them.
+	booted atomic.Bool
 
 	// applyHook, when set, is invoked with each committed ZoneCommand so the
 	// real zone store can be updated. Guarded by mu.
@@ -199,14 +204,23 @@ func NewClusterIntegration(nodeID NodeID, peers []NodeID, peerAddrs map[NodeID]s
 // bootstrapState reconstructs durable state at startup: restore the latest
 // persisted snapshot (if any) into the store and indices, then replay only the
 // WAL entries that follow the snapshot. Called once, before the node starts.
+//
+// The replayed entries must be applied to the state they were first applied
+// to, never to the zones as last written to disk, which already contain them:
+// that brought deleted records back and advanced SOA serials (F954). So a
+// snapshot always precedes the log. A node with an empty log and no snapshot
+// saves one at index 0, holding the zones it starts from.
 // An unreadable WAL (ErrWALCorrupt or an I/O error) is returned, not logged:
 // booting with an empty log would silently drop fsync-acked, possibly
 // committed entries (F162).
 func (ci *ClusterIntegration) bootstrapState() error {
 	var snapIndex Index
+	var base *Snapshot // the zones before log entry 1, when nothing newer exists
+	needBase := false
 
 	ci.mu.RLock()
 	restore := ci.restoreFn
+	snapshot := ci.snapshotFn
 	ci.mu.RUnlock()
 
 	if ci.snapshotter != nil {
@@ -234,6 +248,9 @@ func (ci *ClusterIntegration) bootstrapState() error {
 			ci.lastAppliedTerm = snap.LastTerm
 			snapIndex = snap.LastIndex
 			ci.logger.Infof("raft: booted from snapshot at index %d (term %d)", snap.LastIndex, snap.LastTerm)
+		} else {
+			base = snap
+			needBase = true
 		}
 	}
 
@@ -241,6 +258,28 @@ func (ci *ClusterIntegration) bootstrapState() error {
 	entries, err := ci.wal.ReadAll()
 	if err != nil {
 		return fmt.Errorf("replay raft WAL: %w", err)
+	}
+	switch {
+	case !needBase:
+	case len(entries) == 0:
+		// Nothing was ever replicated here: start from the current zones.
+		if snapshot == nil {
+			break
+		}
+		data, err := snapshot()
+		if err == nil {
+			err = ci.snapshotter.Save(&Snapshot{Data: data})
+		}
+		if err != nil {
+			ci.logger.Warnf("raft: saving the initial zones failed: %v; a restart before the first snapshot may replay changes twice", err)
+		}
+	case base != nil && restore != nil:
+		if err := restore(base.Data); err != nil {
+			return fmt.Errorf("restore initial raft snapshot: %w", err)
+		}
+	case snapshot != nil:
+		// Written by a release that saved no snapshot on followers.
+		ci.logger.Warnf("raft: %d log entries without a snapshot, written by an earlier release, are replayed on top of the zones on disk; compare this node's zones with the leader's (docs/SPECIFICATION.md 10.4)", len(entries))
 	}
 	for _, e := range entries {
 		if e.Index <= snapIndex {
@@ -264,6 +303,7 @@ func (ci *ClusterIntegration) Start() error {
 	if err := ci.bootstrapState(); err != nil {
 		return err
 	}
+	ci.booted.Store(true)
 
 	// Start RPC server
 	ci.rpcServer.Start()
@@ -278,16 +318,16 @@ func (ci *ClusterIntegration) Start() error {
 	ci.wg.Add(1)
 	go ci.applyLoop()
 
-	// Start periodic snapshotter (leader-only work happens inside the loop)
+	// Start periodic snapshotter
 	ci.wg.Add(1)
 	go ci.snapshotLoop()
 
 	return nil
 }
 
-// snapshotLoop periodically takes a snapshot while this node is the leader, so
-// the log is bounded and followers that fall behind (or join fresh) can be
-// caught up via InstallSnapshot.
+// snapshotLoop periodically takes a snapshot on every node, so its log is
+// bounded and a restart replays only the entries since. The leader's snapshot
+// also catches up followers that fell behind, via InstallSnapshot.
 func (ci *ClusterIntegration) snapshotLoop() {
 	defer ci.wg.Done()
 	interval := ci.config.SnapshotInterval
@@ -301,9 +341,7 @@ func (ci *ClusterIntegration) snapshotLoop() {
 		case <-ci.stopCh:
 			return
 		case <-t.C:
-			if ci.IsLeader() {
-				ci.takeSnapshot()
-			}
+			ci.takeSnapshot()
 		}
 	}
 }
@@ -311,7 +349,12 @@ func (ci *ClusterIntegration) snapshotLoop() {
 // takeSnapshot captures a consistent (appliedIndex, zone-store) pair, persists
 // it, and compacts the log up to that index. No-op if there's nothing newly
 // applied since the last snapshot.
-func (ci *ClusterIntegration) takeSnapshot() {
+func (ci *ClusterIntegration) takeSnapshot() { ci.saveSnapshot(false) }
+
+// saveSnapshot is takeSnapshot; with refresh it also rewrites the snapshot when
+// nothing was applied since, to pick up zones changed outside the log (a config
+// reload). Used at shutdown, with the apply loop stopped.
+func (ci *ClusterIntegration) saveSnapshot(refresh bool) {
 	ci.mu.RLock()
 	fn := ci.snapshotFn
 	ci.mu.RUnlock()
@@ -324,11 +367,11 @@ func (ci *ClusterIntegration) takeSnapshot() {
 	ci.applyMu.Lock()
 	ci.node.mu.Lock()
 	idx := ci.appliedIndex
-	isLeader := ci.node.state == StateLeader
 	term, termOK := ci.node.entryTerm(idx)
-	already := idx <= ci.node.lastSnapshot
+	already := idx < ci.node.lastSnapshot || (!refresh && idx == ci.node.lastSnapshot)
+	gen := ci.snapshotGen
 	ci.node.mu.Unlock()
-	if !isLeader || already || idx == 0 || !termOK {
+	if already || !termOK {
 		ci.applyMu.Unlock()
 		return
 	}
@@ -336,6 +379,14 @@ func (ci *ClusterIntegration) takeSnapshot() {
 	ci.applyMu.Unlock()
 	if err != nil {
 		ci.logger.Warnf("raft: snapshot serialization failed: %v", err)
+		return
+	}
+	// A snapshot from the leader is installed under node.mu, not applyMu. One
+	// that landed meanwhile replaced the store while it was being read.
+	ci.node.mu.Lock()
+	superseded := ci.snapshotGen != gen
+	ci.node.mu.Unlock()
+	if superseded {
 		return
 	}
 
@@ -381,8 +432,11 @@ func (ci *ClusterIntegration) Stop() error {
 	}
 	ci.node.Stop()
 	ci.rpcServer.Stop()
-	walErr := ci.wal.Close()
 	ci.wg.Wait()
+	if ci.booted.Load() {
+		ci.saveSnapshot(true)
+	}
+	walErr := ci.wal.Close()
 	if walErr != nil {
 		return fmt.Errorf("close raft WAL: %w", walErr)
 	}
@@ -782,6 +836,9 @@ type PeerReplication struct {
 	ID         NodeID
 	Addr       string
 	MatchIndex Index
+	// InContact reports that a message from the peer arrived within the last
+	// peerContactWindow election timeouts.
+	InContact bool
 }
 
 // Peers returns configured Raft peers with optional match-index progress.
@@ -793,6 +850,10 @@ func (ci *ClusterIntegration) Peers() []PeerReplication {
 	for id, idx := range ci.node.matchIndex {
 		match[id] = idx
 	}
+	inContact := make(map[NodeID]bool, len(ci.peers))
+	for _, id := range ci.peers {
+		inContact[id] = ci.node.peerInContactLocked(id, time.Now())
+	}
 	ci.node.mu.Unlock()
 
 	out := make([]PeerReplication, 0, len(ci.peers))
@@ -801,6 +862,7 @@ func (ci *ClusterIntegration) Peers() []PeerReplication {
 			ID:         id,
 			Addr:       addrs[id],
 			MatchIndex: match[id],
+			InContact:  inContact[id],
 		})
 	}
 	return out

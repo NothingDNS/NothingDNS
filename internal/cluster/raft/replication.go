@@ -241,11 +241,10 @@ func (n *Node) replicateTo(peerID NodeID, term Term) {
 	n.sendAppendRequest(peerID, req)
 }
 
-// installLeaderSnapshot records a snapshot the LEADER just took: it caches the
-// payload for InstallSnapshot sends, advances lastSnapshot/lastSnapshotTerm,
-// and compacts the in-memory log up to index. The WAL is intentionally left
-// intact — on restart the node replays the full WAL and reconstructs the log;
-// snapshots are used for live follower catch-up, not boot recovery.
+// installLeaderSnapshot records a snapshot this node just took (on any role;
+// a follower may lead later): it caches the payload for InstallSnapshot sends,
+// advances lastSnapshot/lastSnapshotTerm, and compacts the in-memory log and
+// the WAL up to index. The caller has already saved the snapshot to disk.
 func (n *Node) installLeaderSnapshot(index Index, term Term, data []byte) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -363,6 +362,7 @@ func (n *Node) sendSnapshotChunks(peerID NodeID, req SnapshotRequest) (*Snapshot
 		if err != nil || resp == nil {
 			return nil, false
 		}
+		n.noteContact(peerID)
 		if off >= len(data) {
 			return resp, true
 		}

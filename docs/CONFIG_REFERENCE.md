@@ -281,6 +281,11 @@ biçimler eklemelidir (eski node'un apply döngüsü kilitlenmez), ancak eski
 bir node ayrışabilir ve ancak yeni bir snapshot kurduğunda yakınsar. Sağdaki
 özelliği kullanmadan önce **tüm** node'ları yükseltin:
 
+- Artık her node kendi snapshot'ını alır. Eski sürümde follower'lar almıyordu
+  ve her yeniden başlatmada bütün logu zone dosyalarının üstüne yeniden
+  uyguluyordu (silinen kayıtlar geri gelebilir, SOA seri numarası ileri
+  gidebilir). Yükseltirken eski logun temizlenmesi için SPECIFICATION §10.4'teki
+  adımları izleyin.
 - 4 MiB'tan büyük snapshot'lar parçalı (chunked) gönderilir — eski follower
   kuramaz ve geride kalır.
 - Tek kayıt silme (`del_record` + RDATA, API) — eski node tüm RRset'i siler.

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nothingdns/nothingdns/internal/cache"
@@ -67,6 +68,10 @@ type Cluster struct {
 	// zoneBatches routes ProposeZoneBatch apply results back to the
 	// proposer (F497, zone_batch.go).
 	zoneBatches zoneBatchWaiters
+
+	// raftBooting is set while Start rebuilds the zones from the Raft data
+	// on disk; restoreZones then leaves the operator's zone files alone.
+	raftBooting atomic.Bool
 }
 
 // Config configures the cluster.
@@ -386,7 +391,10 @@ func (c *Cluster) Start() error {
 
 	if c.consensus == ConsensusRaft {
 		// Start Raft consensus
-		if err := c.raft.Start(); err != nil {
+		c.raftBooting.Store(true)
+		err := c.raft.Start()
+		c.raftBooting.Store(false)
+		if err != nil {
 			return fmt.Errorf("starting Raft: %w", err)
 		}
 		c.logger.Infof("Raft cluster started with node ID %s", c.config.NodeID)
@@ -565,13 +573,20 @@ func (c *Cluster) raftTopologyMembers() []TopologyMember {
 	out := make([]TopologyMember, 0, 1+len(peers))
 	out = append(out, self)
 
-	isLeader := c.raft.IsLeader()
+	// Only the leader exchanges messages with every member. A follower that
+	// hears from the leader takes the other followers as alive: it cannot
+	// tell, and a leader means a majority is up (F956).
+	leaderInContact := false
+	for _, p := range peers {
+		if string(p.ID) == leaderID && p.InContact {
+			leaderInContact = true
+		}
+	}
 	learnedLeader, learnedDNS := c.raft.LeaderDNSAddr()
 	for _, p := range peers {
 		addr, port := splitHostPort(p.Addr, c.config.GossipPort)
 		state := NodeStateAlive
-		if isLeader && p.MatchIndex == 0 {
-			// Leader has never successfully replicated to this peer.
+		if !p.InContact && !leaderInContact {
 			state = NodeStateSuspect
 		}
 		role := "follower"
@@ -1224,6 +1239,10 @@ func (c *Cluster) logStoredZoneWarnings(source string, z *zone.Zone, warning str
 // delete_zone path (applyRaftZoneCommand) makes, so installing a snapshot and
 // replaying the equivalent log entry have identical semantics — including
 // leaving an operator's zone file on disk when it lives outside zone_dir.
+//
+// At start (raftBooting) the files were just read, and one that the snapshot
+// does not account for is an operator's work, not a missed delete: such a zone
+// is not served, but its file stays (F955).
 func (c *Cluster) restoreZones(data []byte) error {
 	if c.zoneManager == nil {
 		return fmt.Errorf("zoneManager not configured")
@@ -1260,8 +1279,14 @@ func (c *Cluster) restoreZones(data []byte) error {
 	}
 
 	// Drop zones the leader no longer has.
+	booting := c.raftBooting.Load()
 	for name := range c.zoneManager.List() {
 		if _, ok := parsed[normalizeClusterZoneName(name)]; ok {
+			continue
+		}
+		if path := c.zoneManager.ZoneFile(name); booting && path != "" {
+			c.logger.Warnf("zone %s from %s is not part of the cluster's state and is not served; the file was kept. Create the zone through the API, or reload the configuration on every node", name, path)
+			c.zoneManager.RemoveZones(name)
 			continue
 		}
 		if err := c.zoneManager.DeleteZone(name); err != nil {
@@ -1274,10 +1299,36 @@ func (c *Cluster) restoreZones(data []byte) error {
 	// (and KV persistence) keep the pre-snapshot zone objects and the node
 	// answers from data the snapshot replaced (F342).
 	for _, z := range parsed {
-		c.zoneManager.LoadZone(z, "")
-		c.zoneManager.NotifyMutated(z.Origin)
+		c.installRestoredZone(z, booting)
 	}
 	return nil
+}
+
+// installRestoredZone replaces a zone with its snapshot version and keeps it
+// tied to its zone file (F955). Installed without the file, the zone's later
+// changes no longer reached it, so a config reload went back to old data.
+func (c *Cluster) installRestoredZone(z *zone.Zone, booting bool) {
+	path := c.zoneManager.ZoneFile(z.Origin)
+	write := true
+	if old, ok := c.zoneManager.Get(z.Origin); ok && path != "" {
+		oldText, oldErr := zone.WriteZone(old)
+		newText, newErr := zone.WriteZone(z)
+		if oldErr == nil && newErr == nil && oldText == newText {
+			write = false // rewriting it would only drop its comments
+		} else if booting && old.SOA != nil && z.SOA != nil && !zone.SerialIsNewer(z.SOA.Serial, old.SOA.Serial) {
+			// Either the log replay that follows brings the zone up to the
+			// file, or the file was edited while the node was down.
+			write = false
+			c.logger.Warnf("zone %s: %s (serial %d) differs from the cluster's state (serial %d), which is served; the file is kept until the zone's next change", z.Origin, path, old.SOA.Serial, z.SOA.Serial)
+		}
+	}
+	c.zoneManager.LoadZone(z, path)
+	if write {
+		if err := c.zoneManager.PersistZone(z.Origin); err != nil {
+			c.logger.Warnf("zone %s: writing the restored zone to disk failed: %v", z.Origin, err)
+		}
+	}
+	c.zoneManager.NotifyMutated(z.Origin)
 }
 
 // normalizeClusterZoneName matches zone.Manager's internal key form (lowercase,

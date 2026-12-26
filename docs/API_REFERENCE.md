@@ -1538,7 +1538,10 @@ Role: operator.
 ```
 
 In Raft mode the list is self plus `cluster.peers` (gossip is not started).
-`role` is `leader`, `follower`, or `candidate`. In SWIM mode `role` is omitted.
+`role` is `leader`, `follower`, or `candidate`. `state` is `suspect` for a peer
+this node has not heard from for 6 seconds; a follower that hears from the leader
+cannot tell about the other followers and reports them `alive`, so ask the
+leader. In SWIM mode `role` is omitted.
 ### POST /api/v1/cluster/join
 
 Role: admin. Joins through a seed node. Gossip (SWIM) mode only; Raft

@@ -794,7 +794,12 @@ rrl:
   means editing the config and doing a rolling restart. The joint-consensus
   code exists but is not safe to run, so runtime add/remove fails closed
   (`dnsctl cluster join` answers an error in Raft mode).
-- **Log Compaction** — periodic snapshots + truncation
+- **Log Compaction** — every node snapshots its zones twice a minute (when
+  something changed) and at a clean stop, then truncates its log
+- **Restart** — a node restores its latest snapshot and replays only the log
+  after it. The snapshot replaces the zones read from zone files and the
+  database. A node that has never replicated anything saves a first snapshot of
+  the zones it starts from
 - **Transport** — custom binary RPC over TCP on `cluster.bind_addr:gossip_port`
   (see §10.3)
 - **Snapshot transfer** — a snapshot larger than 4 MiB is sent to followers in
@@ -817,6 +822,17 @@ In Raft mode the SOA serial is bumped the same way on every replica: a single
 record command adds one (RFC 1982), and a batch takes the date prefix the
 proposer wrote into the entry, so replicas that apply the same log hold the same
 serial. Standalone and SWIM servers use the date-style `YYYYMMDDNN` serial.
+
+Zone files are written with every replicated change, but at a restart the Raft
+data wins over them: an edit made while a node is down is not served (a warning
+names the file, which is kept until the zone's next change), and neither is a
+zone file added meanwhile. Change zones through the API or dynamic updates, or
+edit the file on every node while it runs and reload the configuration.
+
+The cluster status counts a peer as alive while the node hears from it (within 6
+election timeouts, 6 seconds). Only the leader talks to every member, so a
+follower that hears from the leader reports the other followers as alive; read
+`nothingdns_cluster_nodes_alive` on the leader.
 
 Blocklists, ACLs and configuration are not replicated through Raft; each
 node reads its own config file and data directory.
@@ -905,7 +921,23 @@ newer snapshot.
 | SOA edit (`create_zone` envelope without nameservers, `{"zone_soa":{"v":1,…}}`); SOA timers on `create_zone` (same payload, with nameservers) | logs "create_zone … missing nameservers" and keeps its SOA; creates the zone with the default timers | upgrade all nodes before `PUT /zones/{zone}/soa` or `POST /zones` with timers |
 | Leader DNS address trailer on AppendEntries | old followers ignore it; an old leader sends none, so forwarding followers answer SERVFAIL | upgrade before enabling `forward_updates` |
 | Deterministic SOA serials for Raft-applied single-record changes (`add_record`, `update_record`, `del_record` bump the serial by plain RFC 1982 increment, not the date-style `YYYYMMDDNN`) | an older node bumps from its own clock, so its serial for the same log entries differs from upgraded nodes (same data, different serial) until the zone is next replaced by a snapshot | upgrade all nodes before relying on equal serials across replicas (for example as AXFR/IXFR sources behind a shared name); serials of Raft-mode zones are no longer date-shaped |
+| Snapshots on every node, and at the first start | a follower of an older release has no snapshot of its own, and replays its whole log on top of its zone files at each restart: deleted records can come back and its SOA serial can run ahead | see "Clearing the log of an older release" below |
 | RFC 8945 TSIG chain on multi-message AXFR/IXFR | pre-fix servers sent an unbound chain that new clients reject (keyed AXFR between NothingDNS nodes never worked before the fix) | upgrade primaries and secondaries together for keyed transfers; single-message TSIG is unchanged; third-party interop of the multi-message chain is not yet proven |
+
+**Clearing the log of an older release.** The first start of the new version
+still finds the old log. To avoid one more replay, and to repair a node whose
+zones already differ, upgrade one node at a time, followers first and the leader
+last, with all other nodes running:
+
+1. Stop the node.
+2. Move `raft-wal` and `snapshots` out of its `cluster.data_dir`. Leave
+   `raft-hardstate.bin` in place.
+3. Start the new version. The leader sends it a snapshot of all zones.
+4. Compare the zone's SOA serial and records with the leader's before going on
+   to the next node.
+
+The leader's zones are the ones that survive, so check them first. Never do this
+on a majority of the nodes at the same time.
 
 ---
 

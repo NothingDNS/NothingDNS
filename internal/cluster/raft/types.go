@@ -313,6 +313,10 @@ type Node struct {
 	// Membership
 	peers map[NodeID]*Peer
 
+	// lastContact is when a message from each peer last arrived: a response,
+	// or a request it sent (F956). Guarded by mu.
+	lastContact map[NodeID]time.Time
+
 	// Joint consensus state (RFC 7003)
 	jointConfig       *JointConfig         // Current joint configuration (nil = using simple config)
 	jointConfigIdx    Index                // Index of joint config entry in log
@@ -394,6 +398,7 @@ func NewNode(config Config, peers []NodeID, transport Transport) (*Node, error) 
 		matchIndex:       make(map[NodeID]Index),
 		snapshotInFlight: make(map[NodeID]bool),
 		peers:            make(map[NodeID]*Peer),
+		lastContact:      make(map[NodeID]time.Time),
 		voteCh:           make(chan VoteRequest, 10),
 		appendCh:         make(chan AppendRequest, 10),
 		voteRespCh:       make(chan VoteResponse, 10),

@@ -2,6 +2,7 @@ package raft
 
 import (
 	"context"
+	"time"
 
 	"github.com/nothingdns/nothingdns/internal/util"
 )
@@ -244,6 +245,7 @@ func (n *Node) appendEntriesLocked(req AppendRequest) AppendResponse {
 func (n *Node) HandleVoteRequest(req VoteRequest) VoteResponse {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.noteContactLocked(req.CandidateID)
 
 	if req.Term < n.currentTerm {
 		return VoteResponse{
@@ -295,6 +297,7 @@ func (n *Node) HandleVoteRequest(req VoteRequest) VoteResponse {
 func (n *Node) HandleAppendRequest(req AppendRequest) AppendResponse {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.noteContactLocked(req.LeaderID)
 	return n.appendEntriesLocked(req)
 }
 
@@ -305,6 +308,7 @@ func (n *Node) HandleAppendRequest(req AppendRequest) AppendResponse {
 func (n *Node) HandleSnapshotRequest(req SnapshotRequest) SnapshotResponse {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.noteContactLocked(req.LeaderID)
 
 	if req.Term < n.currentTerm {
 		return SnapshotResponse{Term: n.currentTerm, Success: false}
@@ -609,6 +613,32 @@ func (n *Node) isLogUpToDate(candidateLastIndex Index, candidateLastTerm Term) b
 	return candidateLastIndex >= lastIndex
 }
 
+// peerContactWindow is how many election timeouts a peer may stay silent and
+// still count as in contact. The leader hears from every peer each heartbeat;
+// installing a snapshot, bounded by raftRPCTimeout, is the longest pause.
+const peerContactWindow = 6
+
+func (n *Node) noteContact(id NodeID) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.noteContactLocked(id)
+}
+
+// noteContactLocked records that a message from peer id arrived. IDs that are
+// not peers are ignored, so the map stays bounded. Caller must hold n.mu.
+func (n *Node) noteContactLocked(id NodeID) {
+	if _, ok := n.peers[id]; ok {
+		n.lastContact[id] = time.Now()
+	}
+}
+
+// peerInContactLocked reports whether peer id was heard from recently. Caller
+// must hold n.mu.
+func (n *Node) peerInContactLocked(id NodeID, now time.Time) bool {
+	last, ok := n.lastContact[id]
+	return ok && now.Sub(last) <= peerContactWindow*n.config.ElectionTimeout
+}
+
 // sendVoteRequest sends a vote request to a peer via the transport.
 func (n *Node) sendVoteRequest(peerID NodeID, req VoteRequest) {
 	if n.transport == nil {
@@ -628,6 +658,7 @@ func (n *Node) sendVoteRequest(peerID NodeID, req VoteRequest) {
 			// rather than dereference a nil pointer.
 			return
 		}
+		n.noteContact(peerID)
 		select {
 		case n.voteRespCh <- *resp:
 		default:
@@ -656,6 +687,7 @@ func (n *Node) sendAppendRequest(peerID NodeID, req AppendRequest) {
 			// rather than dereference a nil pointer.
 			return
 		}
+		n.noteContact(peerID)
 		select {
 		case n.appendRespCh <- *resp:
 		default:
