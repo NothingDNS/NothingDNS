@@ -300,6 +300,7 @@ func applyUpstreamComponents(plan *upstreamReloadPlan, current *UpstreamManager,
 		return
 	}
 	if handler != nil {
+		plan.upstreamManager.CountQueries(handler.metrics)
 		handler.runtimeMu.Lock()
 		handler.upstream = plan.upstreamManager.Client
 		handler.loadBalancer = plan.upstreamManager.LoadBalancer
@@ -590,6 +591,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 		Path:      cfg.Metrics.Path,
 		AuthToken: cfg.Metrics.AuthToken,
 	})
+	upstreamManager.CountQueries(metricsCollector)
 	if err := metricsCollector.Start(); err != nil {
 		if cfg.Metrics.Enabled {
 			return fmt.Errorf("starting metrics server: %w", err)

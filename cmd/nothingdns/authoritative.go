@@ -38,9 +38,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 	if nsRecords, delegation, found := z.FindDelegation(qname); found && !dnameRedirect {
 		resp := h.buildReferralResponse(r, z, nsRecords, delegation)
 		h.logger.Debugf("Delegation referral for %s at %s", qname, delegation)
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeSuccess)
-		}
 		if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 			if err != nil {
 				h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -58,9 +55,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 	if qtype != protocol.TypeDS && canonicalize(qname) != canonicalize(z.Origin) && !dnameRedirect {
 		if nsRecords := z.Lookup(qname, "NS"); len(nsRecords) > 0 {
 			resp := h.buildReferralResponse(r, z, nsRecords, canonicalize(qname))
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeSuccess)
-			}
 			if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 				if err != nil {
 					h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -93,9 +87,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 				signer := h.zoneSigners[z.Origin]
 				h.zoneSignersMu.RUnlock()
 				resp := h.buildSignedResponse(r, geoRecords, signer, wantsDNSSEC)
-				if h.metrics != nil {
-					h.metrics.RecordResponse(protocol.RcodeSuccess)
-				}
 				if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 					if err != nil {
 						h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -174,9 +165,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 			}
 		}
 		h.cacheAuthoritative(z, authKey, resp)
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeSuccess)
-		}
 		if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 			if err != nil {
 				h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -209,9 +197,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 				// Synthesize answer: wildcard records with the query name as owner
 				resp := h.buildWildcardResponse(r, z, wildcard, wcRecords, wantsDNSSEC)
 				h.cacheAuthoritative(z, authKey, resp)
-				if h.metrics != nil {
-					h.metrics.RecordResponse(protocol.RcodeSuccess)
-				}
 				if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 					if err != nil {
 						h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -229,9 +214,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 			// Wildcard exists but no records of the requested type → NODATA
 			resp := h.buildNODATAResponse(r, z, qname, wantsDNSSEC)
 			h.cacheAuthoritative(z, authKey, resp)
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeSuccess)
-			}
 			if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 				if err != nil {
 					h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -245,9 +227,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 		// Name doesn't exist and no wildcard → authoritative NXDOMAIN
 		resp := h.buildNXDOMAINResponse(r, z, qname, wantsDNSSEC)
 		h.cacheAuthoritative(z, authKey, resp)
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeNameError)
-		}
 		reply(w, r, resp)
 		return true
 	}
@@ -255,9 +234,6 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 	// ── Step 5: Name exists but no records of requested type → NODATA ──
 	resp := h.buildNODATAResponse(r, z, qname, wantsDNSSEC)
 	h.cacheAuthoritative(z, authKey, resp)
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeSuccess)
-	}
 	reply(w, r, resp)
 	return true
 }
@@ -297,9 +273,6 @@ func (h *integratedHandler) answerWildcardCNAME(z *zone.Zone, w server.ResponseW
 			h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
 		}
 		return true
-	}
-	if h.metrics != nil {
-		h.metrics.RecordResponse(resp.Header.Flags.RCODE)
 	}
 	reply(w, r, resp)
 	return true
@@ -363,7 +336,6 @@ func (h *integratedHandler) serveAuthoritativeFromCache(key string, w server.Res
 	}
 	if h.metrics != nil {
 		h.metrics.RecordCacheHit()
-		h.metrics.RecordResponse(resp.Header.Flags.RCODE)
 	}
 	if len(resp.Answers) > 0 {
 		if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
@@ -735,9 +707,6 @@ func (h *integratedHandler) handleDNAMERecord(z *zone.Zone, w server.ResponseWri
 	}
 	resp.Authorities = append(resp.Authorities, tgt.authority...)
 
-	if h.metrics != nil {
-		h.metrics.RecordResponse(tgt.rcode)
-	}
 	if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 		if err != nil {
 			h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -1080,9 +1049,6 @@ func (h *integratedHandler) serveZoneDNSKEY(w server.ResponseWriter, r *protocol
 		}
 	}
 
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeSuccess)
-	}
 	if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 		if err != nil {
 			h.logger.Warnf("RPZ response write failed for DNSKEY %s: %v", z.Origin, err)
@@ -1117,9 +1083,6 @@ func (h *integratedHandler) serveZoneNSEC3PARAM(w server.ResponseWriter, r *prot
 		for _, rrsig := range h.signZoneRRSet(z, []*protocol.ResourceRecord{rr}) {
 			resp.AddAnswer(rrsig)
 		}
-	}
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeSuccess)
 	}
 	reply(w, r, resp)
 	return true

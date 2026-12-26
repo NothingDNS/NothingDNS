@@ -117,9 +117,6 @@ func (h *integratedHandler) answerCachedFailure(q *query) bool {
 	if h.serveStaleOnFailedRefresh(q, "cached resolution failure") {
 		return true
 	}
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeServerFailure)
-	}
 	sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDECachedError, "cached resolution failure")
 	return true
 }

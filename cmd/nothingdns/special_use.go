@@ -39,9 +39,6 @@ func specialUseStage(h *integratedHandler) Stage {
 		if resp == nil {
 			return false, nil
 		}
-		if h.metrics != nil {
-			h.metrics.RecordResponse(resp.Header.Flags.RCODE)
-		}
 		reply(q.currentWriter, q.msg, resp)
 		return true, nil
 	}

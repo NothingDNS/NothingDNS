@@ -113,9 +113,6 @@ func (h *integratedHandler) handleAXFR(w server.ResponseWriter, r *protocol.Mess
 		})
 	}
 
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeSuccess)
-	}
 }
 
 // handleIXFR handles incremental zone transfer (IXFR) requests.
@@ -227,9 +224,6 @@ func (h *integratedHandler) handleIXFR(w server.ResponseWriter, r *protocol.Mess
 		})
 	}
 
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeSuccess)
-	}
 }
 
 // isZoneTransferStreamProtocol reports whether the request transport can carry
@@ -506,10 +500,6 @@ func (h *integratedHandler) handleNOTIFY(w server.ResponseWriter, r *protocol.Me
 		})
 	}
 
-	if h.metrics != nil {
-		h.metrics.RecordResponse(resp.Header.Flags.RCODE)
-	}
-
 	// Start a goroutine to listen for NOTIFY events and trigger zone transfers (once)
 	h.notifyOnce.Do(func() { go h.processNotifyEvents() })
 }
@@ -712,10 +702,6 @@ func (h *integratedHandler) handleUPDATE(w server.ResponseWriter, r *protocol.Me
 		})
 	}
 
-	if h.metrics != nil {
-		h.metrics.RecordResponse(resp.Header.Flags.RCODE)
-	}
-
 	// Start a goroutine to listen for this DDNS handler's update events
 	// (once per handler; a reload replaces the handler, F583).
 	if !raftMode {
@@ -881,9 +867,6 @@ func (h *integratedHandler) forwardUpdateToLeader(w server.ResponseWriter, r *pr
 			Action:    "forwarded",
 			Rcode:     fmt.Sprintf("%d", rcode),
 		})
-	}
-	if h.metrics != nil {
-		h.metrics.RecordResponse(rcode)
 	}
 	if _, err := writeRelayedResponse(w, resp); err != nil {
 		h.logger.Warnf("[%s] Failed to write forwarded UPDATE response: %v", reqID, err)

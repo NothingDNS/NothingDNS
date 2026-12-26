@@ -58,6 +58,8 @@ type LoadBalancer struct {
 	healthCheckCancel context.CancelFunc
 	wg                sync.WaitGroup
 
+	queryObserver
+
 	// Metrics
 	queriesTotal  uint64
 	queriesFailed uint64
@@ -696,6 +698,7 @@ func (lb *LoadBalancer) queryTarget(target *Target, msg *protocol.Message) (*pro
 	if !cb.shouldAllow() {
 		return nil, fmt.Errorf("%w for %s", errCircuitOpen, target.Address)
 	}
+	lb.observeQuery(target.Address)
 
 	// Try UDP first
 	resp, err := lb.queryUDP(target.Address, msg)

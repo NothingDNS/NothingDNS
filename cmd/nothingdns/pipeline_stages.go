@@ -151,9 +151,6 @@ func recursionRefusedStage(h *integratedHandler) Stage {
 			return false, nil
 		}
 		h.logger.Debugf("Recursion refused: %s %s from %s", q.qname, typeToString(q.qtype), w.ClientInfo().IP())
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeRefused)
-		}
 		sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeRefused, protocol.EDEProhibited, "recursion not allowed for this client")
 		return true, nil
 	}
@@ -239,7 +236,6 @@ func cacheStage(h *integratedHandler) Stage {
 				h.logger.Debugf("Cache hit (negative) for %s", q.qname)
 				if h.metrics != nil {
 					h.metrics.RecordCacheHit()
-					h.metrics.RecordResponse(entry.RCode)
 				}
 				// Prefer the stored negative message: it carries the SOA
 				// (RFC 2308 — downstream resolvers need it for their own
@@ -260,7 +256,6 @@ func cacheStage(h *integratedHandler) Stage {
 			h.logger.Debugf("Cache hit for %s", q.qname)
 			if h.metrics != nil {
 				h.metrics.RecordCacheHit()
-				h.metrics.RecordResponse(protocol.RcodeSuccess)
 			}
 			// Serve an age-adjusted COPY of the cached message. The copy is
 			// mandatory: reply()/minimizeResponse() and UDP truncation mutate the
@@ -299,9 +294,6 @@ func nsecCacheStage(h *integratedHandler) Stage {
 		if h.nsecCache != nil && recursionAllowedFor(q.currentWriter) {
 			if synthResp := h.nsecCache.Lookup(q.qname, q.qtype); synthResp != nil {
 				h.logger.Debugf("NSEC cache hit for %s (aggressive negative)", q.qname)
-				if h.metrics != nil {
-					h.metrics.RecordResponse(synthResp.Header.Flags.RCODE)
-				}
 				reply(q.currentWriter, q.msg, synthResp)
 				return true, nil
 			}
@@ -438,9 +430,6 @@ func (h *integratedHandler) answerViewCNAME(q *query, w server.ResponseWriter, v
 	result := chaseCNAMEInZoneSet(q.qname, vzMap)
 	if result.loopDetected {
 		h.logger.Warnf("CNAME loop detected for %s in view zones", q.qname)
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeServerFailure)
-		}
 		sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure,
 			protocol.EDEOtherError, "CNAME loop detected")
 		return true, nil
@@ -468,9 +457,6 @@ func (h *integratedHandler) answerViewCNAME(q *query, w server.ResponseWriter, v
 		return handled, err
 	} else if synth != nil {
 		resp = synth
-	}
-	if h.metrics != nil {
-		h.metrics.RecordResponse(resp.Header.Flags.RCODE)
 	}
 	reply(q.currentWriter, q.msg, resp)
 	return true, nil
@@ -527,9 +513,6 @@ func cnameStage(h *integratedHandler) Stage {
 		result := h.chaseCNAMEInZones(q.qname)
 		if result.loopDetected {
 			h.logger.Warnf("CNAME loop detected for %s", q.qname)
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDEOtherError, "CNAME loop detected")
 			return true, nil
 		}
@@ -551,9 +534,6 @@ func cnameStage(h *integratedHandler) Stage {
 				resp = synth
 			}
 
-			if h.metrics != nil {
-				h.metrics.RecordResponse(resp.Header.Flags.RCODE)
-			}
 			reply(q.currentWriter, q.msg, resp)
 			return true, nil
 		}
@@ -566,9 +546,6 @@ func cnameStage(h *integratedHandler) Stage {
 func authoritativeOnlyStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
 		if h.config != nil && h.config.Resolution.AuthoritativeOnly {
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeRefused)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeRefused, protocol.EDENotAuthoritative, "authoritative-only server: name is outside all configured zones")
 			return true, nil
 		}
@@ -623,18 +600,12 @@ func resolverStage(h *integratedHandler) Stage {
 			if h.serveStaleOnFailedRefresh(q, "resolver failed") {
 				return true, nil
 			}
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDENetworkError, "iterative resolution failed")
 			return true, nil
 		}
 		if resp == nil {
 			h.failures.add(failKey)
 			h.logger.Warnf("Iterative resolution returned nil response for %s", q.qname)
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDENetworkError, "iterative resolution failed")
 			return true, nil
 		}
@@ -675,9 +646,6 @@ func resolverStage(h *integratedHandler) Stage {
 		}
 
 		if h.tryDNS64Synthesis(ctx, w, q.msg, q.q, resp) {
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeSuccess)
-			}
 			return true, nil
 		}
 
@@ -686,9 +654,6 @@ func resolverStage(h *integratedHandler) Stage {
 		// stage never hit and serve-stale never found an entry (F669).
 		h.cachePipelineResponse(q, resp, dnssecValidated, dnssecBogus)
 
-		if h.metrics != nil {
-			h.metrics.RecordResponse(resp.Header.Flags.RCODE)
-		}
 		reply(q.currentWriter, q.msg, resp)
 		return true, nil
 	}
@@ -732,9 +697,6 @@ func (h *integratedHandler) serveStaleOnFailedRefresh(q *query, why string) bool
 		return true // F890, as for cache hits
 	}
 	h.logger.Debugf("Serving stale cache entry for %s (%s)", q.qname, why)
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeSuccess)
-	}
 	reply(q.currentWriter, q.msg, stale.Message)
 	return true
 }
@@ -793,13 +755,6 @@ func upstreamStage(h *integratedHandler) Stage {
 		failKey := failureKey(q)
 
 		h.logger.Debugf("Forwarding query for %s to upstream", q.qname)
-		if h.metrics != nil && h.config != nil {
-			if len(h.config.Upstream.Servers) > 0 {
-				h.metrics.RecordUpstreamQuery(h.config.Upstream.Servers[0])
-			} else if len(h.config.Upstream.AnycastGroups) > 0 {
-				h.metrics.RecordUpstreamQuery(h.config.Upstream.AnycastGroups[0].AnycastIP + ":53")
-			}
-		}
 
 		var resp *protocol.Message
 		var err error
@@ -823,9 +778,6 @@ func upstreamStage(h *integratedHandler) Stage {
 			if h.serveStaleOnFailedRefresh(q, "upstream failed") {
 				return true, nil
 			}
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDENetworkError, "upstream unavailable")
 			return true, nil
 		}
@@ -833,9 +785,6 @@ func upstreamStage(h *integratedHandler) Stage {
 			q.msg.Header.ID = origID
 			h.failures.add(failKey)
 			h.logger.Warnf("Upstream returned nil response for %s", q.qname)
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDENetworkError, "invalid upstream response")
 			return true, nil
 		}
@@ -846,9 +795,6 @@ func upstreamStage(h *integratedHandler) Stage {
 			q.msg.Header.ID = origID
 			h.failures.add(failKey)
 			h.logger.Warnf("Upstream response ID mismatch for %s: got %d, want %d", q.qname, resp.Header.ID, q.msg.Header.ID)
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDENetworkError, "invalid upstream response")
 			return true, nil
 		}
@@ -862,9 +808,6 @@ func upstreamStage(h *integratedHandler) Stage {
 			q.msg.Header.ID = origID
 			h.failures.add(failKey)
 			h.logger.Warnf("Upstream response question mismatch for %s", q.qname)
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDENetworkError, "invalid upstream response")
 			return true, nil
 		}
@@ -903,17 +846,10 @@ func upstreamStage(h *integratedHandler) Stage {
 		}
 
 		if h.tryDNS64Synthesis(ctx, w, q.msg, q.q, resp) {
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeSuccess)
-			}
 			return true, nil
 		}
 
 		h.cachePipelineResponse(q, resp, dnssecValidated, dnssecBogus)
-
-		if h.metrics != nil {
-			h.metrics.RecordResponse(resp.Header.Flags.RCODE)
-		}
 
 		// RRL check
 		if h.security.RRL != nil {
@@ -1112,9 +1048,6 @@ func isNilPipelineRData(data protocol.RData) bool {
 func noUpstreamStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
 		h.logger.Debugf("No upstream configured, returning SERVFAIL for %s", q.qname)
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeServerFailure)
-		}
 		sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDENotAuthoritative, "no upstream configured")
 		return true, nil
 	}

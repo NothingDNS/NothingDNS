@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nothingdns/nothingdns/internal/config"
+	"github.com/nothingdns/nothingdns/internal/metrics"
 	"github.com/nothingdns/nothingdns/internal/upstream"
 	"github.com/nothingdns/nothingdns/internal/util"
 )
@@ -93,6 +94,19 @@ func NewUpstreamManager(cfg *config.Config, logger *util.Logger) (*UpstreamManag
 	}
 
 	return mgr, nil
+}
+
+// CountQueries makes mc count every query by the server it is sent to (F925).
+func (m *UpstreamManager) CountQueries(mc *metrics.MetricsCollector) {
+	if m == nil || mc == nil {
+		return
+	}
+	if m.Client != nil {
+		m.Client.ObserveQueries(mc.RecordUpstreamQuery)
+	}
+	if m.LoadBalancer != nil {
+		m.LoadBalancer.ObserveQueries(mc.RecordUpstreamQuery)
+	}
 }
 
 // Stop stops the upstream manager and its components.

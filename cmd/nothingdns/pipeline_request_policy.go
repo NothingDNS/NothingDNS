@@ -74,9 +74,6 @@ func requestPolicyStage(h *integratedHandler) Stage {
 			// RFC 3425 retired IQUERY with "servers SHOULD return NOTIMP",
 			// and RFC 6895 §2.2 says the same for any unassigned opcode.
 			h.logger.Debugf("[%s] NOTIMP for opcode %d", q.reqID, q.msg.Header.Flags.Opcode)
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeNotImplemented)
-			}
 			q.rcode, q.rcodeSet = protocol.RcodeNotImplemented, true
 			sendError(q.currentWriter, q.msg, protocol.RcodeNotImplemented)
 			return true, nil
@@ -90,9 +87,6 @@ func requestPolicyStage(h *integratedHandler) Stage {
 		// QDCOUNT=2 produces a response no client can interpret.
 		if len(q.msg.Questions) != 1 {
 			h.logger.Debugf("[%s] FORMERR for QDCOUNT=%d", q.reqID, len(q.msg.Questions))
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeFormatError)
-			}
 			q.rcode, q.rcodeSet = protocol.RcodeFormatError, true
 			sendError(q.currentWriter, q.msg, protocol.RcodeFormatError)
 			return true, nil
@@ -117,9 +111,6 @@ func requestPolicyStage(h *integratedHandler) Stage {
 				// and DO bit only — would let a non-IN answer be served to
 				// an IN querier. REFUSED is the standard "not served here".
 				h.logger.Debugf("[%s] REFUSED for class %d (only IN is served)", q.reqID, qclass)
-				if h.metrics != nil {
-					h.metrics.RecordResponse(protocol.RcodeRefused)
-				}
 				q.rcode, q.rcodeSet = protocol.RcodeRefused, true
 				sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeRefused,
 					protocol.EDENotSupported, "only class IN is served")
@@ -154,9 +145,6 @@ func (h *integratedHandler) enforceEDNSPolicy(q *query) bool {
 	// malformed.
 	if optCount > 1 || (opt.Name != nil && !opt.Name.IsRoot()) {
 		h.logger.Debugf("[%s] FORMERR for malformed OPT (count=%d)", q.reqID, optCount)
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeFormatError)
-		}
 		q.rcode, q.rcodeSet = protocol.RcodeFormatError, true
 		sendError(q.currentWriter, q.msg, protocol.RcodeFormatError)
 		return true
@@ -167,9 +155,6 @@ func (h *integratedHandler) enforceEDNSPolicy(q *query) bool {
 	// the server does implement, with no other data in the response.
 	if hdr := protocol.ParseEDNS0Header(opt); hdr != nil && hdr.Version != 0 {
 		h.logger.Debugf("[%s] BADVERS for EDNS version %d", q.reqID, hdr.Version)
-		if h.metrics != nil {
-			h.metrics.RecordResponse(protocol.RcodeBadVers)
-		}
 		q.rcode, q.rcodeSet = protocol.RcodeBadVers, true
 		sendBadVers(q.currentWriter, q.msg)
 		return true

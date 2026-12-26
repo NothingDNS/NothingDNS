@@ -1125,12 +1125,12 @@ reset when the process restarts.
 |---|---|---|---|
 | `nothingdns_server_uptime_seconds` | gauge | | Seconds since start |
 | `nothingdns_queries_total` | counter | `type` | Queries received, by query type. A type the server does not know is labelled `OTHER`, which bounds cardinality. |
-| `nothingdns_responses_total` | counter | `rcode` | Responses sent, by numeric RCODE (`0` NOERROR, `2` SERVFAIL, `3` NXDOMAIN, …) |
+| `nothingdns_responses_total` | counter | `rcode` | Responses sent, by numeric RCODE (`0` NOERROR, `2` SERVFAIL, `3` NXDOMAIN, …), refused and blocked queries included; one per query (a zone transfer counts once) |
 | `nothingdns_cache_hits_total` | counter | | Cache hits |
 | `nothingdns_cache_misses_total` | counter | | Cache misses |
 | `nothingdns_blocklist_blocks_total` | counter | | Queries refused by the blocklist or an RPZ rule |
 | `nothingdns_rate_limited_total` | counter | | Queries dropped by rate limiting |
-| `nothingdns_upstream_queries_total` | counter | `server` | Queries sent to each upstream (no sample until one is sent) |
+| `nothingdns_upstream_queries_total` | counter | `server` | Queries sent to each upstream server or anycast backend by address; a failover counts for both servers, a UDP query repeated over TCP once, health checks not at all (no sample until one is sent) |
 | `nothingdns_query_duration_seconds` | histogram | `type` | Query processing time, buckets 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0 s and `+Inf`, plus `_sum` and `_count` |
 | `nothingdns_cluster_nodes_total` | gauge | | Known cluster nodes (a gauge, despite the `_total` name) |
 | `nothingdns_cluster_nodes_alive` | gauge | | Nodes currently alive |

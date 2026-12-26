@@ -282,9 +282,6 @@ func (h *integratedHandler) validateDNSSECResponse(ctx context.Context, w server
 			if r.Header.Flags.CD {
 				return false, false, true
 			}
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
-			}
 			sendErrorWithEDE(w, r, protocol.RcodeServerFailure, protocol.EDEDNSSECBogus, "DNSSEC validation failed")
 			return true, false, false
 		}
@@ -297,9 +294,6 @@ func (h *integratedHandler) validateDNSSECResponse(ctx context.Context, w server
 			// get the data our policy rejects; it stays out of the cache (F662).
 			if r.Header.Flags.CD {
 				return false, false, true
-			}
-			if h.metrics != nil {
-				h.metrics.RecordResponse(protocol.RcodeServerFailure)
 			}
 			sendErrorWithEDE(w, r, protocol.RcodeServerFailure, protocol.EDEDNSSECIndeterminate, "DNSSEC indeterminate")
 			return true, false, false
@@ -404,9 +398,6 @@ func (h *integratedHandler) checkRPZResponseIPWithError(w server.ResponseWriter,
 // sendRefused returns a REFUSED response without forwarding to upstream.
 // Used by RRL suppression and for policy-denied responses.
 func (h *integratedHandler) sendRefused(w server.ResponseWriter, r *protocol.Message) {
-	if h.metrics != nil {
-		h.metrics.RecordResponse(protocol.RcodeRefused)
-	}
 	sendErrorWithEDE(w, r, protocol.RcodeRefused, protocol.EDEOtherError, "rate limited")
 }
 

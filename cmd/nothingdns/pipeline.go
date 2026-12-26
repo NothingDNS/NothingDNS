@@ -142,6 +142,14 @@ func (p *Pipeline) ServeDNS(h *integratedHandler, w server.ResponseWriter, r *pr
 	// Defer latency recording and audit logging
 	defer func() {
 		latency := time.Since(start)
+		// The one place responses are counted, from the RCODE actually
+		// sent, so no path is missed or counted twice (F926). It runs before
+		// the panic recovery above, which counts its own SERVFAIL.
+		if h.metrics != nil {
+			if rcode, ok := q.responseRcode(); ok {
+				h.metrics.RecordResponse(rcode)
+			}
+		}
 		if h.metrics != nil && q.qtypeStr != "" {
 			h.metrics.RecordQueryLatency(q.qtypeStr, latency)
 		}

@@ -104,6 +104,8 @@ type Client struct {
 	healthCheckCancel context.CancelFunc
 	wg                sync.WaitGroup
 
+	queryObserver
+
 	// Metrics
 	queriesTotal   uint64
 	queriesFailed  uint64
@@ -243,6 +245,24 @@ func (c *Client) Close() error {
 	return closeErr
 }
 
+// queryObserver tells its owner which server each query is sent to.
+type queryObserver struct {
+	fn atomic.Pointer[func(address string)]
+}
+
+// ObserveQueries registers fn, called with the server's address each time a
+// query is sent to it: once per server asked, whether over UDP, TCP or both.
+// Health checks are not reported.
+func (o *queryObserver) ObserveQueries(fn func(address string)) {
+	o.fn.Store(&fn)
+}
+
+func (o *queryObserver) observeQuery(address string) {
+	if fn := o.fn.Load(); fn != nil && *fn != nil {
+		(*fn)(address)
+	}
+}
+
 // RandomTXID generates a cryptographically random 16-bit transaction ID.
 // Exported for use in handler.go for the forwarder path (VULN-059).
 func RandomTXID() uint16 {
@@ -292,6 +312,7 @@ func (c *Client) Query(msg *protocol.Message) (*protocol.Message, error) {
 // exchange sends the query to one server: UDP first, then TCP if the reply was
 // truncated or the UDP exchange failed.
 func (c *Client) exchange(server *Server, msg *protocol.Message) (*protocol.Message, error) {
+	c.observeQuery(server.Address)
 	resp, err := c.queryUDP(server, msg)
 	if err == nil {
 		return resp, nil
