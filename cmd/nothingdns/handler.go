@@ -64,6 +64,10 @@ type integratedHandler struct {
 	validator       *dnssec.Validator
 	zoneSigners     map[string]*dnssec.Signer
 	zoneSignersMu   sync.RWMutex
+	// signedViewZones holds the split-horizon view zones that get a signer, by
+	// origin (setSignedViewZones). Guarded by zoneSignersMu, not runtimeMu: an
+	// UPDATE request, which holds runtimeMu, reaches ensureZoneSigners.
+	signedViewZones map[string]*zone.Zone
 	// zoneSignersChanged publishes a replaced signer map to its other readers
 	// (the API server); the map is never mutated in place (F722).
 	zoneSignersChanged func(map[string]*dnssec.Signer)
@@ -1396,9 +1400,16 @@ func (h *integratedHandler) ensureZoneSigners() {
 	if cfg == nil || h.zoneManager == nil || !cfg.DNSSEC.Signing.Enabled { // signing does not need validation (F755)
 		return
 	}
-	zones := h.zoneManager.List()
+	managed := h.zoneManager.List()
 
 	h.zoneSignersMu.RLock()
+	zones := make(map[string]*zone.Zone, len(managed)+len(h.signedViewZones))
+	for origin, z := range h.signedViewZones {
+		zones[origin] = z
+	}
+	for origin, z := range managed {
+		zones[origin] = z
+	}
 	current := h.zoneSigners
 	var missing []*zone.Zone
 	for origin, z := range zones {
@@ -1451,6 +1462,30 @@ func (h *integratedHandler) ensureZoneSigners() {
 	}
 }
 
+// setSignedViewZones records which view zones ensureZoneSigners builds a signer
+// for: a zone configured only in a view was served unsigned (F967). Signers are
+// kept by origin, so an origin is left out when a zone of that name must not be
+// signed here: one that carries its own signatures, or a secondary zone, which
+// is served as its primary signed it.
+func (h *integratedHandler) setSignedViewZones(views map[string]map[string]*zone.Zone) {
+	signed := make(map[string]*zone.Zone)
+	skip := make(map[string]bool)
+	for _, zones := range views {
+		for origin, z := range zones {
+			signed[origin] = z
+			if zonePresigned(z) || (h.transfer.SlaveManager != nil && h.transfer.SlaveManager.GetSlaveZone(origin) != nil) {
+				skip[origin] = true
+			}
+		}
+	}
+	for origin := range skip {
+		delete(signed, origin)
+	}
+	h.zoneSignersMu.Lock()
+	h.signedViewZones = signed
+	h.zoneSignersMu.Unlock()
+}
+
 // ReloadViews reloads split-horizon view configuration and zone files.
 // Called during config reload to pick up view changes without restart.
 func (h *integratedHandler) ReloadViews(viewConfigs []filter.ViewConfig, loadZoneFileFunc func(string) (*zone.Zone, error)) error {
@@ -1500,6 +1535,9 @@ func (h *integratedHandler) applyReloadViews(plan *viewReloadPlan) {
 	if plan == nil {
 		return
 	}
+	// Before the swap, so a new view zone is signed from its first answer.
+	h.setSignedViewZones(plan.viewZones)
+	h.ensureZoneSigners()
 	h.runtimeMu.Lock()
 	defer h.runtimeMu.Unlock()
 	// A view zone whose file did not change keeps its cached answers.

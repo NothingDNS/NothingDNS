@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Zones configured only in a split-horizon view were not signed**: with `dnssec.signing.enabled`, only the zones under `zones` got signatures and a `DNSKEY`. A zone listed only under `views` was served unsigned, without a warning, so validating resolvers rejected it if its parent publishes a `DS`. Such zones are now signed with the configured keys, also when a reload adds them, and `-validate-config` checks the keys for them. View zones that carry their own signatures are served as before.
+- **RPZ `CNAME` rules ignored the client's view**: a client in a split-horizon view that was redirected to a name in one of the view's zones (`bad.example CNAME portal.corp.example.`) got the public address of that name, or none. It now gets the address its view has.
 - **Wildcard CNAME and DNAME targets in another zone were answered by the wrong zone**: the target was looked up in the alias's own zone first, then in the zones outside any view. In a split-horizon view, an alias to a name in another zone of the same view (`*.apps.corp.example CNAME host.other.example`) therefore got the address from the public zone or the upstream servers instead of the view's own. Without views, a target in a child zone hosted on the same server got `NXDOMAIN`, or no address. The target is now answered as for a plain CNAME: by the most specific zone, inside the view first.
 
 ## [1.5.2] — 2026-12-27

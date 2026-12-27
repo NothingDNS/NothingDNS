@@ -923,7 +923,9 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 	}
 	// The cluster started above, so a boot-time Raft snapshot restore (and
 	// any log entries applied since) mutated the zone manager before this
-	// hook existed; rebuild once so routing reflects them (F399).
+	// hook existed; rebuild once so routing reflects them (F399). This also
+	// builds the signers of the view zones.
+	handler.setSignedViewZones(viewZones)
 	handler.RebuildZoneTree()
 
 	// Initialize iterative recursive resolver if enabled (the reload path
@@ -1565,8 +1567,12 @@ func validateRuntimeAssets(cfg *config.Config) error {
 	}
 	for _, view := range cfg.Views {
 		for _, zoneFile := range view.ZoneFiles {
-			if _, err := loadZoneFile(zoneFile); err != nil {
+			z, err := loadZoneFile(zoneFile)
+			if err != nil {
 				return fmt.Errorf("validating zone file %s for view %s: %w", zoneFile, view.Name, err)
+			}
+			if _, err := loadZoneSigner(z, cfg.DNSSEC.Signing); err != nil {
+				return fmt.Errorf("validating DNSSEC signer for %s in view %s: %w", z.Origin, view.Name, err)
 			}
 		}
 	}

@@ -749,6 +749,13 @@ geodns:
 - Each view has its own zone data
 - ACL-based view matching
 - Default view as fallback
+- A CNAME (also a wildcard one) or DNAME in a view's zone, and an RPZ `CNAME`
+  rule for a client in the view, are followed in the view's zones first, then
+  outside the view
+- With `dnssec.signing` a zone configured only in a view is signed like any
+  other. Signers are kept per zone name, so the zones of that name in all views
+  share the keys. View zones stay as they are when one of that name carries its
+  own signatures or the server is a secondary for the name.
 
 ```yaml
 views:
@@ -1300,7 +1307,7 @@ untouched. Queries are not interrupted.
 | `zones` (files added, changed, removed), `views` | listeners: addresses/ports/workers, `server.tls.enabled`, `server.quic.*`, `server.xot.*` (except certificate contents), all of `server.http.*` (auth token, users, CORS origins, DoH/DoWS/ODoH endpoints) |
 | `upstream` (client and load balancer rebuilt, incl. anycast `topology.*`, and `resolution.timeout`) | `cache.enabled` (the cache always exists) |
 | the iterative resolver, rebuilt and swapped atomically: `resolution.recursive` (true→false stops iterative resolution at once, false→true starts it), `root_hints`, `max_depth`, `timeout`, `edns0_buffer_size`, `qname_minimization`, `use_0x20`, and the DO bit from `dnssec.enabled`; in-flight queries finish on the old instance | `logging.output`, `logging.query_log`, `logging.query_log_file` |
-| `resolution.authoritative_only` (read per request) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (zone signers are built at start; a zone added by reload is served unsigned until restart) |
+| `resolution.authoritative_only` (read per request) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (a zone's signer is built when the zone or view zone is added, at start or by a reload, and kept until restart) |
 | `cache.size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (applied to the running cache; its contents are kept) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
 | `logging.level`, `logging.format` | `idna.check_joiner`, `upstream.failover_timeout` (deprecated, no effect) |
 | `idna.enabled`, `use_std3_rules`, `allow_unassigned`, `check_bidi` | |
