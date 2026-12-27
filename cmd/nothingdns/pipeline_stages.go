@@ -371,16 +371,8 @@ func rpzQnameStage(h *integratedHandler) Stage {
 // splitHorizonStage checks view-specific zones (split-horizon DNS).
 func splitHorizonStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		clientIP := w.ClientInfo().IP()
-		if h.splitHorizon == nil || clientIP == nil {
-			return false, nil
-		}
-		view := h.splitHorizon.SelectView(clientIP)
-		if view == nil {
-			return false, nil
-		}
-		vzMap, ok := h.viewZones[view.Name]
-		if !ok {
+		view, vzMap := h.viewFor(w)
+		if vzMap == nil {
 			return false, nil
 		}
 
@@ -406,7 +398,7 @@ func splitHorizonStage(h *integratedHandler) Stage {
 			if dsAnsweredByParent(q.qtype, q.qname, m.Origin, i < len(viewMatches)-1) {
 				continue // F383
 			}
-			h.logger.Debugf("View %s: checking zone %s for %s", view.Name, m.Origin, q.qname)
+			h.logger.Debugf("View %s: checking zone %s for %s", view, m.Origin, q.qname)
 			if h.serveAuthoritative(m.Zone, vzMap, w, q) { // handleAuthoritative + DNS64 (F875, F876)
 				return true, nil
 			}
@@ -424,6 +416,23 @@ func splitHorizonStage(h *integratedHandler) Stage {
 		// another's data.
 		return h.answerViewCNAME(q, w, vzMap)
 	}
+}
+
+// viewFor returns the name and the zones of the split-horizon view of w's
+// client, or nil zones when the client is in no view. w may be nil.
+func (h *integratedHandler) viewFor(w server.ResponseWriter) (string, map[string]*zone.Zone) {
+	if h.splitHorizon == nil || w == nil {
+		return "", nil
+	}
+	clientIP := w.ClientInfo().IP()
+	if clientIP == nil {
+		return "", nil
+	}
+	view := h.splitHorizon.SelectView(clientIP)
+	if view == nil {
+		return "", nil
+	}
+	return view.Name, h.viewZones[view.Name]
 }
 
 // answerViewCNAME resolves a CNAME chain within a single view's zones.

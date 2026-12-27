@@ -799,9 +799,11 @@ func qualifyAgainstOrigin(name, origin string) string {
 // resolveCNAMETarget attempts to resolve a CNAME target using local zones,
 // cache, and upstream. It returns answer records for the original query type
 // at the CNAME target, or nil if resolution failed. Local zones answer
-// through resolveChainTarget (authoritative zone only, F519), unsigned.
+// through resolveChainTarget (authoritative zone only, F519), unsigned, those
+// of the client's split-horizon view first (F966).
 func (h *integratedHandler) resolveCNAMETarget(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, targetName string, qtype uint16) []*protocol.ResourceRecord {
-	return h.resolveChainTarget(w, r, nil, targetName, qtype, false).answers
+	_, view := h.viewFor(w)
+	return h.resolveChainTarget(w, r, view, targetName, qtype, false).answers
 }
 
 // resolveExternalCNAMETarget resolves a chain target no local zone is
