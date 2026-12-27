@@ -1,3 +1,6 @@
+{{- if and .Values.persistence.enabled (or .Values.autoscaling.enabled (gt (int .Values.replicaCount) 1)) }}
+{{- fail "the pods of a release share one volume, and one NothingDNS process owns it: keep replicaCount=1 and autoscaling off, and install one release per node (see README, High Availability), or set persistence.enabled=false" }}
+{{- end }}
 {{- $secretName := default (include "nothingdns.fullname" .) .Values.auth.existingSecret }}
 apiVersion: apps/v1
 kind: Deployment
@@ -8,6 +11,12 @@ metadata:
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  {{- if .Values.persistence.enabled }}
+  # The old pod has to release the volume before the new one starts.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   {{- end }}
   selector:
     matchLabels:
@@ -54,6 +63,14 @@ spec:
             - name: api
               containerPort: 8080
               protocol: TCP
+            {{- if .Values.config.cluster.enabled }}
+            - name: cluster-udp
+              containerPort: {{ .Values.config.cluster.gossip_port }}
+              protocol: UDP
+            - name: cluster-tcp
+              containerPort: {{ .Values.config.cluster.gossip_port }}
+              protocol: TCP
+            {{- end }}
             {{- if .Values.config.metrics.enabled }}
             - name: metrics
               containerPort: {{ .Values.config.metrics.port }}
@@ -64,6 +81,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef:
@@ -117,37 +138,31 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           livenessProbe:
-            httpGet:
-              path: /livez
-              port: api
+            {{- include "nothingdns.probe" (dict "path" "/livez" "root" $) | nindent 12 }}
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
           readinessProbe:
-            httpGet:
-              path: /readyz
-              port: api
+            {{- include "nothingdns.probe" (dict "path" "/readyz" "root" $) | nindent 12 }}
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
           startupProbe:
-            httpGet:
-              path: /health
-              port: api
+            {{- include "nothingdns.probe" (dict "path" "/health" "root" $) | nindent 12 }}
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 30
-          # preStop gives the process time to finish in-flight DNS queries and
-          # close TCP/DoT/DoH sessions before SIGTERM — without it Kubernetes
-          # sends the kill immediately after the endpoint is deregistered and
-          # clients see truncated transfers.
+          {{- if semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version }}
+          # Time for the endpoint removal to reach every node before SIGTERM.
+          # (The image has no shell; older Kubernetes has no sleep action.)
           lifecycle:
             preStop:
-              exec:
-                command: ["/bin/sleep", "5"]
+              sleep:
+                seconds: 5
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       terminationGracePeriodSeconds: 45

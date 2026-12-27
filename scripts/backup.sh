@@ -5,6 +5,8 @@
 # captured at one point in time.
 
 set -euo pipefail
+# The archive holds the config with its secrets, the users and the zone database.
+umask 077
 
 BACKUP_DIR="${1:-/var/backups/nothingdns}"
 CONFIG_FILE="${NOTHINGDNS_CONFIG_FILE:-/etc/nothingdns/nothingdns.yaml}"
@@ -38,13 +40,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Links are followed: restore.sh accepts only regular files and directories.
 mkdir -p "${staging}/config" "${staging}/zones" "${staging}/data"
-cp -a -- "${CONFIG_FILE}" "${staging}/config/nothingdns.yaml"
+cp -aL -- "${CONFIG_FILE}" "${staging}/config/nothingdns.yaml"
 if [[ -d "${ZONES_DIR}" ]]; then
-    cp -a -- "${ZONES_DIR}/." "${staging}/zones/"
+    cp -aL -- "${ZONES_DIR}/." "${staging}/zones/"
 fi
 if [[ -d "${DATA_DIR}" ]]; then
-    cp -a -- "${DATA_DIR}/." "${staging}/data/"
+    cp -aL -- "${DATA_DIR}/." "${staging}/data/"
 fi
 
 cat >"${staging}/MANIFEST.txt" <<EOF

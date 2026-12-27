@@ -27,6 +27,8 @@ go vet ./...
 govulncheck ./...
 actionlint .github/workflows/*.yml
 make backup-restore-test
+./scripts/test-installers.sh
+./scripts/test-helm-chart.sh
 
 helm lint deploy/helm/nothingdns \
   --set-string auth.authSecret='AuthSecret-1234567890-ABCDEFGHIJKLMNOPQRSTUVWXYZ' \
@@ -42,7 +44,7 @@ Validate rendered deployment configs:
 
 ```bash
 # Raw Kubernetes ConfigMap config
-awk '/^  config.yaml: \|/{flag=1; next} flag { if (substr($0,1,4)=="    ") print substr($0,5); else if ($0=="") print ""; else flag=0 }' \
+awk '/^  nothingdns.yaml: \|/{flag=1; next} flag { if (substr($0,1,4)=="    ") print substr($0,5); else if ($0=="") print ""; else flag=0 }' \
   deploy/k8s/configmap.yaml > /tmp/nothingdns-k8s-config.yaml
 sed -i \
   -e "s/\${NOTHINGDNS_AUTH_SECRET}/AuthSecret-1234567890-ABCDEFGHIJKLMNOPQRSTUVWXYZ/g" \

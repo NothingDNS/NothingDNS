@@ -105,3 +105,19 @@ Return the proper image name
 {{- $tag := .Values.image.tag | default .Chart.AppVersion -}}
 {{- printf "%s:%s" .Values.image.repository $tag -}}
 {{- end -}}
+
+
+{{/*
+Probe of the HTTP listener, or of the DNS port when there is none.
+*/}}
+{{- define "nothingdns.probe" -}}
+{{- if .root.Values.config.http.enabled -}}
+httpGet:
+  path: {{ .path }}
+  port: api
+  scheme: {{ .root.Values.config.http.tls_cert_file | empty | ternary "HTTP" "HTTPS" }}
+{{- else -}}
+tcpSocket:
+  port: dns-tcp
+{{- end -}}
+{{- end -}}

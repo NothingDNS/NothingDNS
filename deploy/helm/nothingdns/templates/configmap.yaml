@@ -14,6 +14,8 @@ data:
       udp_rate_per_ip: {{ .Values.config.server.udp_rate_per_ip }}
       {{- if .Values.config.server.tls.cert_file }}
       tls:
+        enabled: true
+        bind: ":{{ .Values.service.dotPort }}"
         cert_file: {{ .Values.config.server.tls.cert_file }}
         key_file: {{ .Values.config.server.tls.key_file }}
       {{- end }}
@@ -97,6 +99,11 @@ data:
       gossip_port: {{ .Values.config.cluster.gossip_port }}
       consensus_mode: {{ .Values.config.cluster.consensus_mode | quote }}
       encryption_key: "${NOTHINGDNS_CLUSTER_ENCRYPTION_KEY}"
+      {{- with .Values.config.cluster.seed_nodes }}
+      seed_nodes: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      cache_sync: {{ .Values.config.cluster.cache_sync }}
+      data_dir: {{ .Values.config.storage.data_dir }}/cluster
       peers: {{ .Values.config.cluster.peers | toYaml | nindent 8 }}
     {{- end }}
 

@@ -5,11 +5,16 @@ A production-grade DNS server with support for all major DNS protocols.
 ## TL;DR
 
 ```bash
-helm repo add nothingdns https://nothingdns.github.io/helm
-helm install my-release nothingdns/nothingdns \
+git clone https://github.com/NothingDNS/NothingDNS.git && cd NothingDNS
+helm install my-release deploy/helm/nothingdns \
   --set auth.authSecret="$(openssl rand -base64 32)" \
-  --set auth.adminPassword="$(openssl rand -base64 32)"
+  --set auth.adminPassword="$(openssl rand -base64 24)" \
+  --set auth.storageEncryptionKey="$(openssl rand -hex 32)"
 ```
+
+The chart is installed from the repository; it is not published in a Helm
+repository. Keep the storage encryption key (`helm get values my-release`): the
+zone database cannot be read without it.
 
 ## Introduction
 
@@ -35,20 +40,9 @@ NothingDNS is a zero-dependency DNS server written in pure Go, implementing:
 
 ## Installation
 
-### Add Helm Repository
-
-```bash
-helm repo add nothingdns https://nothingdns.github.io/helm
-helm repo update
-```
-
 ### Install Chart
 
-```bash
-helm install my-release nothingdns/nothingdns \
-  --set auth.authSecret="$(openssl rand -base64 32)" \
-  --set auth.adminPassword="$(openssl rand -base64 32)"
-```
+See [TL;DR](#tldr).
 
 ### Configuration
 
@@ -60,6 +54,7 @@ See [NothingDNS Configuration Reference](https://github.com/nothingdns/NothingDN
 auth:
   authSecret: "<32+ byte random value>"
   adminPassword: "<admin password>"
+  storageEncryptionKey: "<64 hex characters: openssl rand -hex 32>"
 
 config:
   server:
@@ -79,8 +74,9 @@ config:
 ```
 
 For pre-created Kubernetes Secrets, set `auth.existingSecret` to a Secret
-containing `auth-secret`, `admin-password`, and, when enabled,
-`metrics-auth-token`, `storage-encryption-key`, and `cluster-encryption-key`.
+containing `auth-secret`, `admin-password`, `storage-encryption-key` (64 hex
+characters) and, when enabled, `metrics-auth-token` and `cluster-encryption-key`
+(64 hex characters).
 
 ### Secret material substitution
 
@@ -105,6 +101,7 @@ the pod's env vars before treating the deployment as healthy.
 auth:
   authSecret: "<32+ byte random value>"
   adminPassword: "<admin password>"
+  storageEncryptionKey: "<64 hex characters: openssl rand -hex 32>"
 
 config:
   server:
@@ -125,22 +122,37 @@ config:
     require_dnssec: false
 ```
 
+The certificate comes from a Secret of yours: add it with `extraVolumes` and
+`extraVolumeMounts`.
+
 #### High Availability Cluster
+
+A release is one node: its zone database belongs to one process, so
+`replicaCount` stays 1 while persistence is enabled. Install one release per
+node with the same values, a distinct `node_id` and the same encryption key.
+Each release has a Service `<release>-nothingdns-cluster` for the other nodes.
+Values for three releases `ns1`, `ns2` and `ns3`, with `--set
+config.cluster.node_id=ns1` and so on:
 
 ```yaml
 auth:
-  clusterEncryptionKey: "<32+ byte random value>"
+  clusterEncryptionKey: "<64 hex characters: openssl rand -hex 32>"
 
 config:
   cluster:
     enabled: true
-    gossip_port: 7946
-    consensus_mode: swim
-    cache_sync: true
-    seed_nodes:
-      - 172.28.0.10:7946
-      - 172.28.0.11:7946
+    consensus_mode: raft
+    peers:
+      - node_id: ns1
+        addr: ns1-nothingdns-cluster:7946
+      - node_id: ns2
+        addr: ns2-nothingdns-cluster:7946
+      - node_id: ns3
+        addr: ns3-nothingdns-cluster:7946
 ```
+
+With `consensus_mode: swim` (caches and node states only, no zone replication)
+set `seed_nodes` to the other nodes' addresses instead of `peers`.
 
 ## Parameters
 
@@ -148,10 +160,10 @@ config:
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `replicaCount` | Number of replicas | `1` |
+| `replicaCount` | Pods; must be `1` while `persistence.enabled` | `1` |
 | `image.repository` | Image repository | `ghcr.io/nothingdns/nothingdns` |
 | `image.pullPolicy` | Image pull policy | `IfNotPresent` |
-| `image.tag` | Image tag | `latest` |
+| `image.tag` | Image tag | the chart's `appVersion` |
 
 ### Server Parameters
 
@@ -195,6 +207,7 @@ config:
 |-----------|-------------|---------|
 | `auth.existingSecret` | Existing Secret with chart auth keys | `""` |
 | `networkPolicy.enabled` | Restrict pod ingress/egress with NetworkPolicy | `true` |
+| `networkPolicy.ingressRules` | Who may reach which ports, as NetworkPolicy rules; the metrics and cluster ports are added when enabled | all clients, DNS and API ports |
 | `securityContext.readOnlyRootFilesystem` | Run container with read-only root filesystem | `true` |
 | `securityContext.runAsNonRoot` | Require non-root runtime user | `true` |
 
@@ -205,6 +218,7 @@ config:
 | `config.cluster.enabled` | Enable clustering | `false` |
 | `config.cluster.node_id` | Unique node ID; defaults to pod name when empty | `""` |
 | `config.cluster.consensus_mode` | SWIM or Raft | `swim` |
+| `config.cluster.peers` / `config.cluster.seed_nodes` | Raft members / SWIM seed nodes | `[]` |
 | `config.cluster.gossip_port` | Gossip port | `7946` |
 | `auth.clusterEncryptionKey` | Cluster encryption key when clustering is enabled | required for cluster |
 
@@ -220,7 +234,7 @@ The chart mounts a PersistentVolumeClaim at `/var/lib/nothingdns` for:
 |-----------|-------------|---------|
 | `persistence.enabled` | Enable persistence | `true` |
 | `persistence.storageClass` | Storage class | `default` |
-| `persistence.size` | Volume size | `1Gi` |
+| `persistence.size` | Volume size | `10Gi` |
 
 ## Dashboard
 
@@ -243,18 +257,18 @@ monitor fails rendering when `config.metrics.enabled=false`.
 ### Recommended Prometheus Rules
 
 ```yaml
-prometheusRule:
-  enabled: true
-  groups:
-    - name: nothingdns
-      rules:
-        - alert: NothingDNSErrors
-          expr: rate(nothingdns_responses_total{rcode="2"}[5m]) > 0
-          for: 5m
-          labels:
-            severity: warning
-          annotations:
-            description: NothingDNS is answering SERVFAIL
+monitoring:
+  prometheusRule:
+    enabled: true
+    # Added to the chart's own alerts:
+    rules:
+      - alert: NothingDNSErrors
+        expr: rate(nothingdns_responses_total{rcode="2"}[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          description: NothingDNS is answering SERVFAIL
 ```
 
 ## Security
@@ -268,8 +282,7 @@ The chart includes network policies by default. Update `networkPolicy.enabled` t
 ```yaml
 securityContext:
   runAsNonRoot: true
-  runAsUser: 1000
-  fsGroup: 1000
+  runAsUser: 65534
   readOnlyRootFilesystem: true
   capabilities:
     drop:
@@ -324,14 +337,8 @@ securityContext:
 git clone https://github.com/nothingdns/NothingDNS.git
 cd NothingDNS
 
-# Install dependencies
-helm dependency update deploy/helm/nothingdns
-
 # Dry run installation
-helm install my-release deploy/helm/nothingdns \
-  --dry-run \
-  --debug \
-  -f deploy/config-node1.yaml
+helm install my-release deploy/helm/nothingdns --dry-run --debug -f my-values.yaml
 ```
 
 ### Building the Chart

@@ -80,10 +80,11 @@ Edit with:
 kubectl edit configmap {{ include "nothingdns.fullname" . }}-config -n {{ .Release.Namespace }}
 ```
 
-Then reload the server:
+Then reload the server (`POST /api/v1/config/reload`, or "Reload" in the dashboard), or
+restart it:
 
 ```bash
-kubectl exec -n {{ .Release.Namespace }} deployment/{{ include "nothingdns.fullname" . }} -- kill -HUP 1
+kubectl rollout restart -n {{ .Release.Namespace }} deployment/{{ include "nothingdns.fullname" . }}
 ```
 
 ## Next Steps

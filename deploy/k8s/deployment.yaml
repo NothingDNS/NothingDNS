@@ -1,3 +1,14 @@
+# A single NothingDNS server. Before applying, create in the same namespace:
+#
+#   kubectl create secret generic nothingdns-auth \
+#     --from-literal=auth-secret="$(openssl rand -base64 32)" \
+#     --from-literal=admin-password="$(openssl rand -base64 24)" \
+#     --from-literal=metrics-auth-token="$(openssl rand -base64 32)" \
+#     --from-literal=storage-encryption-key="$(openssl rand -hex 32)"
+#   kubectl create secret tls nothingdns-tls --cert=tls.crt --key=tls.key
+#
+# Keep a copy of storage-encryption-key: the zone database cannot be read
+# without it. For several nodes use the Helm chart, one release per node.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,7 +18,10 @@ metadata:
     app: nothingdns
     version: "1.5.2"
 spec:
-  replicas: 3
+  # One process owns the volume with the zone database: do not scale this.
+  replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: nothingdns
@@ -25,6 +39,10 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+        # Lets the non-root user bind port 53 (a "safe" sysctl).
+        sysctls:
+        - name: net.ipv4.ip_unprivileged_port_start
+          value: "0"
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -40,19 +58,9 @@ spec:
           protocol: TCP
         - name: http
           containerPort: 8080
-        - name: https
-          containerPort: 853
         - name: metrics
           containerPort: 9153
         env:
-        - name: POD_NAME
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.name
-        - name: POD_IP
-          valueFrom:
-            fieldRef:
-              fieldPath: status.podIP
         - name: NOTHINGDNS_AUTH_SECRET
           valueFrom:
             secretKeyRef:
@@ -73,11 +81,6 @@ spec:
             secretKeyRef:
               name: nothingdns-auth
               key: storage-encryption-key
-        - name: NOTHINGDNS_CLUSTER_ENCRYPTION_KEY
-          valueFrom:
-            secretKeyRef:
-              name: nothingdns-auth
-              key: cluster-encryption-key
         resources:
           requests:
             cpu: 100m
@@ -94,6 +97,7 @@ spec:
           httpGet:
             path: /livez
             port: 8080
+            scheme: HTTPS  # http.tls_cert_file is set in the ConfigMap
           initialDelaySeconds: 10
           periodSeconds: 30
           timeoutSeconds: 5
@@ -101,15 +105,13 @@ spec:
           httpGet:
             path: /readyz
             port: 8080
+            scheme: HTTPS  # http.tls_cert_file is set in the ConfigMap
           initialDelaySeconds: 5
           periodSeconds: 10
           timeoutSeconds: 3
         volumeMounts:
         - name: config
           mountPath: /etc/nothingdns
-          readOnly: true
-        - name: zones
-          mountPath: /etc/nothingdns/zones
           readOnly: true
         - name: tls
           mountPath: /etc/nothingdns/tls
@@ -137,9 +139,6 @@ spec:
       - name: config
         configMap:
           name: nothingdns-config
-      - name: zones
-        persistentVolumeClaim:
-          claimName: nothingdns-zones
       - name: tls
         secret:
           secretName: nothingdns-tls

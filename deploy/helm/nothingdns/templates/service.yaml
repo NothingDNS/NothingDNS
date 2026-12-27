@@ -57,3 +57,28 @@ spec:
     {{- end }}
   selector:
     {{- include "nothingdns.selectorLabels" . | nindent 4 }}
+{{- if .Values.config.cluster.enabled }}
+---
+# Stable name of this node for the other nodes' seed_nodes and peers.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nothingdns.fullname" . }}-cluster
+  labels:
+    {{- include "nothingdns.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cluster
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - port: {{ .Values.config.cluster.gossip_port }}
+      targetPort: cluster-udp
+      protocol: UDP
+      name: cluster-udp
+    - port: {{ .Values.config.cluster.gossip_port }}
+      targetPort: cluster-tcp
+      protocol: TCP
+      name: cluster-tcp
+  selector:
+    {{- include "nothingdns.selectorLabels" . | nindent 4 }}
+{{- end }}

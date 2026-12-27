@@ -20,6 +20,7 @@ DNSCTL_NAME="dnsctl"
 # install.sh). Override only in trusted/offline environments.
 SKIP_CHECKSUM="${NOTHINGDNS_SKIP_CHECKSUM:-0}"
 CHECKSUMS_FILE=""
+NEW_DNSCTL=""
 TEMP_FILES=()
 cleanup() { rm -f "${TEMP_FILES[@]}"; }
 trap cleanup EXIT
@@ -150,9 +151,32 @@ download_binary() {
     fi
 }
 
-install_binary() {
-    sudo install -m 0755 "${NEW_BINARY}" "${INSTALL_DIR}/${BINARY_NAME}" || error "Failed to install to ${INSTALL_DIR}"
+# Swap in the downloaded files. The old ones stay as <name>.backup.
+install_binaries() {
+    sudo cp -p "${INSTALL_DIR}/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}.backup" || error "Failed to write to ${INSTALL_DIR}"
+    if [ -n "${NEW_DNSCTL}" ] && [ -f "${INSTALL_DIR}/${DNSCTL_NAME}" ]; then
+        sudo cp -p "${INSTALL_DIR}/${DNSCTL_NAME}" "${INSTALL_DIR}/${DNSCTL_NAME}.backup" || error "Failed to write to ${INSTALL_DIR}"
+    fi
+    stop_service
+    if ! sudo install -m 0755 "${NEW_BINARY}" "${INSTALL_DIR}/${BINARY_NAME}"; then
+        rollback
+        error "Failed to install to ${INSTALL_DIR}; the previous version is running again."
+    fi
     info "Updated ${INSTALL_DIR}/${BINARY_NAME}"
+    if [ -n "${NEW_DNSCTL}" ]; then
+        sudo install -m 0755 "${NEW_DNSCTL}" "${INSTALL_DIR}/${DNSCTL_NAME}" || warn "Failed to update dnsctl"
+    fi
+}
+
+# Put the previous version back and start it.
+rollback() {
+    warn "Going back to ${CURRENT_VERSION}..."
+    stop_service
+    sudo install -m 0755 "${INSTALL_DIR}/${BINARY_NAME}.backup" "${INSTALL_DIR}/${BINARY_NAME}" || error "Could not restore ${INSTALL_DIR}/${BINARY_NAME}.backup"
+    if [ -n "${NEW_DNSCTL}" ] && [ -f "${INSTALL_DIR}/${DNSCTL_NAME}.backup" ]; then
+        sudo install -m 0755 "${INSTALL_DIR}/${DNSCTL_NAME}.backup" "${INSTALL_DIR}/${DNSCTL_NAME}" || true
+    fi
+    start_service || true
 }
 
 # Download dnsctl
@@ -160,29 +184,28 @@ download_dnsctl() {
     DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${LATEST_VERSION}/${DNSCTL_NAME}-${PLATFORM}"
     info "Downloading dnsctl..."
 
-    local tmp
-    tmp=$(mktemp)
-    TEMP_FILES+=("${tmp}")
-    curl -fsSL -o "${tmp}" "${DOWNLOAD_URL}" 2>/dev/null || {
+    NEW_DNSCTL=$(mktemp)
+    TEMP_FILES+=("${NEW_DNSCTL}")
+    curl -fsSL -o "${NEW_DNSCTL}" "${DOWNLOAD_URL}" 2>/dev/null || {
         warn "dnsctl download failed, skipping..."
+        NEW_DNSCTL=""
         return
     }
-    verify_checksum "${tmp}" "${DNSCTL_NAME}-${PLATFORM}"
-    sudo install -m 0755 "${tmp}" "${INSTALL_DIR}/${DNSCTL_NAME}" || { warn "Failed to update dnsctl"; return; }
-    info "Updated dnsctl"
+    verify_checksum "${NEW_DNSCTL}" "${DNSCTL_NAME}-${PLATFORM}"
 }
 
 # Start service
 start_service() {
     info "Starting NothingDNS service..."
     if command -v systemctl &> /dev/null; then
-        sudo systemctl start nothingdns
+        sudo systemctl start nothingdns || true
         sleep 2
         if systemctl is-active --quiet nothingdns; then
             info "NothingDNS is running"
         else
             warn "NothingDNS failed to start. Recent log:"
             sudo journalctl -u nothingdns -n 30 --no-pager 2>/dev/null || true
+            return 1
         fi
     else
         sudo "${INSTALL_DIR}/${BINARY_NAME}" -config "${CONFIG_FILE}" &
@@ -258,12 +281,16 @@ main() {
     fi
 
     fetch_checksums
+    # Everything is downloaded and verified first: the host may resolve names
+    # through the server that is about to stop.
     download_binary
-    stop_service
-    install_binary
     download_dnsctl
-    start_service
-    check_health
+    install_binaries
+    if ! start_service; then
+        rollback
+        error "${LATEST_VERSION} did not start; ${CURRENT_VERSION} is back. See the log above."
+    fi
+    check_health || true
     show_summary
 }
 

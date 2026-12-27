@@ -221,11 +221,11 @@ docker-compose up -d
 ## Kubernetes with Helm
 
 ```bash
-helm repo add nothingdns https://nothingdns.github.io/helm
-helm repo update
-helm install my-release nothingdns/nothingdns \
-  --set server.port=53 \
-  --set upstream.servers[0]=1.1.1.1:53
+# From a clone of the repository; the chart is in no Helm repository
+helm install my-release deploy/helm/nothingdns \
+  --set auth.authSecret="$(openssl rand -base64 32)" \
+  --set auth.adminPassword="$(openssl rand -base64 24)" \
+  --set auth.storageEncryptionKey="$(openssl rand -hex 32)"
 ```
 
 ## Common Commands

@@ -19,7 +19,10 @@ spec:
       rules:
         # High-level alerts
         - alert: NothingDNSDown
-          expr: up{job="{{ include "nothingdns.fullname" . }}"} == 0
+          # The job is the Service's name with a ServiceMonitor and
+          # namespace/name with a PodMonitor. absent: no target at all.
+          {{- $job := printf "job=~\"%[1]s-api|%[2]s/%[1]s\"" (include "nothingdns.fullname" .) .Release.Namespace }}
+          expr: up{ {{- $job -}} } == 0 or absent(up{ {{- $job -}} })
           for: 1m
           labels:
             severity: critical

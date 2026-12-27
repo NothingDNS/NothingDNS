@@ -38,14 +38,6 @@ data:
     storage:
       data_dir: /var/lib/nothingdns
       encryption_key: "${NOTHINGDNS_STORAGE_ENCRYPTION_KEY}"
-    cluster:
-      enabled: true
-      gossip_port: 7946
-      cache_sync: true
-      consensus_mode: swim
-      node_id: "${POD_NAME}"
-      bind_addr: "${POD_IP}"
-      encryption_key: "${NOTHINGDNS_CLUSTER_ENCRYPTION_KEY}"
     metrics:
       enabled: true
       bind: ":9153"

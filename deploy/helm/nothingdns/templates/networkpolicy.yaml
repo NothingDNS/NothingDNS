@@ -13,60 +13,45 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # DNS UDP/TCP
+    {{- range .Values.networkPolicy.ingressRules }}
     - ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-      {{- with .Values.networkPolicy.ingressRules }}
-      {{- range . }}
+        {{- toYaml .ports | nindent 8 }}
+      {{- with .from }}
       from:
-        {{- toYaml .from | nindent 8 }}
+        {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- else }}
-      from: []
-      {{- end }}
-    # DoT
-    {{- if and .Values.config.server.tls.cert_file .Values.config.server.tls.key_file }}
-    - ports:
-        - protocol: TCP
-          port: {{ .Values.service.dotPort }}
-      from: []
+    {{- else }}
+    # No rules: everything
+    - {}
     {{- end }}
-    {{- if .Values.config.xot.enabled }}
-    # XoT
-    - ports:
-        - protocol: TCP
-          port: {{ .Values.service.xotPort }}
-      from: []
-    {{- end }}
-    # API
-    - ports:
-        - protocol: TCP
-          port: {{ .Values.service.apiPort }}
-      from: []
     {{- if .Values.config.metrics.enabled }}
-    # Metrics
+    # Metrics (protected by the token)
     - ports:
         - protocol: TCP
           port: {{ .Values.config.metrics.port }}
-      from: []
+    {{- end }}
+    {{- if .Values.config.cluster.enabled }}
+    # Gossip (UDP) and Raft (TCP); both need the cluster key
+    - ports:
+        - protocol: UDP
+          port: {{ .Values.config.cluster.gossip_port }}
+        - protocol: TCP
+          port: {{ .Values.config.cluster.gossip_port }}
     {{- end }}
   egress:
     # DNS upstream (UDP/TCP port 53) and HTTPS for blocklists/DoH
-    - to: []
-      ports:
+    - ports:
         - protocol: UDP
           port: 53
         - protocol: TCP
           port: 53
         - protocol: TCP
           port: 443
-    # Allow cluster-internal communication for gossip/Raft
-    - to:
-        - namespaceSelector: {}
-      ports:
+    {{- if .Values.config.cluster.enabled }}
+    - ports:
+        - protocol: UDP
+          port: {{ .Values.config.cluster.gossip_port }}
         - protocol: TCP
-          port: 7946
+          port: {{ .Values.config.cluster.gossip_port }}
+    {{- end }}
 {{- end }}

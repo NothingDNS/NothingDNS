@@ -49,8 +49,9 @@ error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 # (operator is at a real terminal even though the script body arrives on a pipe).
 is_interactive() {
     [ -t 0 ] && return 0
-    [ -c /dev/tty ] && [ -r /dev/tty ] && [ -w /dev/tty ] 2>/dev/null && return 0
-    return 1
+    # The device node is accessible to everyone; only opening it tells whether
+    # this process has a terminal (not so under cron, cloud-init or Ansible).
+    ( : < /dev/tty > /dev/tty ) 2> /dev/null
 }
 
 # Single-key prompt. Uses /dev/tty when stdin is not a terminal so
@@ -116,12 +117,13 @@ verify_checksum() {
     info "Verified ${asset} (sha256 ${actual})"
 }
 
-# Match port 53 exactly (not :5353 or :530). Fills PORT_53_USERS.
+# Match port 53 exactly (not :5353 or :530). Fills PORT_53_USERS. Only root
+# sees the process names, which tell a running NothingDNS from another server.
 collect_port_53_listeners() {
     if command -v ss &> /dev/null; then
-        PORT_53_USERS=$(ss -tulpn 2>/dev/null | grep -E '[:.]53[[:space:]]' | grep -v nothingdns || true)
+        PORT_53_USERS=$(sudo ss -tulpn 2>/dev/null | grep -E '[:.]53[[:space:]]' | grep -v nothingdns || true)
     elif command -v netstat &> /dev/null; then
-        PORT_53_USERS=$(netstat -tulpn 2>/dev/null | grep -E '[:.]53[[:space:]]' | grep -v nothingdns || true)
+        PORT_53_USERS=$(sudo netstat -tulpn 2>/dev/null | grep -E '[:.]53[[:space:]]' | grep -v nothingdns || true)
     else
         PORT_53_USERS=""
     fi
@@ -582,7 +584,7 @@ create_config() {
     if [ -f "${CONFIG_FILE}" ]; then
         warn "Config already exists at ${CONFIG_FILE}"
         if is_interactive; then
-            read_reply "Overwrite config? (y/N): "
+            read_reply "Overwrite config? A copy is kept. (y/N): "
             if [[ ! $REPLY =~ ^[Yy]$ ]]; then
                 info "Keeping existing config"
                 if [ "$port" != "53" ]; then
@@ -599,6 +601,19 @@ create_config() {
         fi
     fi
 
+    # data.db stays, so the key it is encrypted with has to stay as well.
+    local old_storage_key=""
+    if [ -f "${CONFIG_FILE}" ]; then
+        local backup
+        backup="${CONFIG_FILE}.bak-$(date -u +%Y%m%d%H%M%S)"
+        sudo cp -p "${CONFIG_FILE}" "${backup}"
+        info "Copy of the old config: ${backup}"
+        old_storage_key=$(config_storage_key)
+    fi
+    if [ -z "${old_storage_key}" ]; then
+        old_storage_key=$(sudo grep -E '^storage_encryption_key:' "${CONFIG_DIR}/credentials" 2>/dev/null | head -1 | sed 's/^storage_encryption_key:[[:space:]]*//' || true)
+    fi
+
     info "Creating default config at ${CONFIG_FILE}..."
 
     setup_dirs
@@ -606,7 +621,8 @@ create_config() {
     # Generate a random auth secret
     AUTH_SECRET=$(openssl rand -base64 32 2>/dev/null || head -c 32 /dev/urandom | base64)
     # At-rest key for data.db (64 hex chars = 32 bytes). Persisted in credentials.
-    STORAGE_ENCRYPTION_KEY=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | xxd -p -c 32)
+    STORAGE_ENCRYPTION_KEY="${old_storage_key}"
+    [ -n "${STORAGE_ENCRYPTION_KEY}" ] || STORAGE_ENCRYPTION_KEY=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | xxd -p -c 32)
 
     sudo tee "${CONFIG_FILE}" > /dev/null << EOF
 # NothingDNS Configuration
@@ -852,20 +868,26 @@ data_db_is_encrypted() {
     [ "${mag}" = "e0" ]
 }
 
-# Ensure storage.encryption_key is present when data.db is encrypted, and keep
-# credentials in sync. Called on every install/upgrade before service start.
-ensure_storage_encryption_key() {
-    local cfg_key cred_key
-    cfg_key=$(sudo awk '
+# Print storage.encryption_key of the config, if it has one.
+config_storage_key() {
+    sudo awk '
         /^storage:/ { in_storage=1; next }
         /^[^[:space:]#]/ { in_storage=0 }
         in_storage && /^[[:space:]]*encryption_key:/ {
             sub(/^[[:space:]]*encryption_key:[[:space:]]*/, "")
-            gsub(/"/, "")
+            sub(/[[:space:]]+#.*$/, "")
+            gsub(/["\047]/, "")
             print
             exit
         }
-    ' "${CONFIG_FILE}" 2>/dev/null || true)
+    ' "${CONFIG_FILE}" 2>/dev/null || true
+}
+
+# Ensure storage.encryption_key is present when data.db is encrypted, and keep
+# credentials in sync. Called on every install/upgrade before service start.
+ensure_storage_encryption_key() {
+    local cfg_key cred_key
+    cfg_key=$(config_storage_key)
     cred_key=$(sudo grep -E '^storage_encryption_key:' "${CONFIG_DIR}/credentials" 2>/dev/null | head -1 | sed 's/^storage_encryption_key:[[:space:]]*//' || true)
 
     if [ -n "${cfg_key}" ]; then
@@ -975,22 +997,6 @@ post_bootstrap() {
     BOOTSTRAP_HTTP_BODY=$(printf '%s\n' "${raw}" | sed '$d')
 }
 
-# Clear runtime users so localhost bootstrap can create a fresh admin.
-reset_runtime_users() {
-    info "Resetting runtime users so a new admin can be bootstrapped..."
-    if command -v systemctl &> /dev/null; then
-        sudo systemctl stop nothingdns 2>/dev/null || true
-    fi
-    sudo rm -f "${DATA_DIR}/users.json"
-    if command -v systemctl &> /dev/null; then
-        sudo systemctl start nothingdns 2>/dev/null || true
-    else
-        sudo "${INSTALL_DIR}/${BINARY_NAME}" -config "${CONFIG_FILE}" &
-    fi
-    wait_for_api 30 || return 1
-    return 0
-}
-
 bootstrap_succeeded() {
     [ "${BOOTSTRAP_HTTP_CODE}" = "200" ] && echo "${BOOTSTRAP_HTTP_BODY}" | grep -qE '"token"[[:space:]]*:'
 }
@@ -1029,15 +1035,12 @@ create_bootstrap_user() {
         return
     fi
 
-    # Persist the intended login before the API call so a crash mid-bootstrap
-    # still leaves username+password on disk for the finish banner / operator.
-    write_credentials_admin "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
-
     local attempt=0
     local max_attempts=5
     while [ $attempt -lt $max_attempts ]; do
         post_bootstrap "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
         if bootstrap_succeeded; then
+            write_credentials_admin "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
             info "Bootstrap user created successfully"
             return
         fi
@@ -1050,26 +1053,18 @@ create_bootstrap_user() {
         break
     done
 
-    # Stale users.json / wiped credentials: reclaim and retry once.
+    BOOTSTRAP_PASS=""
+    # The server already has users. They are the operator's: keep them.
     if echo "${BOOTSTRAP_HTTP_BODY}" | grep -qiE 'Old password required|already exists|Conflict|Invalid old password'; then
-        warn "Bootstrap blocked (${BOOTSTRAP_HTTP_CODE}): ${BOOTSTRAP_HTTP_BODY}"
-        if reset_runtime_users; then
-            post_bootstrap "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
-            if bootstrap_succeeded; then
-                write_credentials_admin "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
-                info "Bootstrap user created successfully after reset"
-                return
-            fi
-        fi
+        info "The dashboard already has users; they are unchanged."
+        info "Lost the admin password? Stop the service, move ${DATA_DIR}/users.json away"
+        info "(it holds all dashboard users), start it and run on this host:"
+        info "  sudo dnsctl server bootstrap"
+        return
     fi
 
-    # Leave username+password on disk (written above) so the finish banner can
-    # still show them; operator may need to reclaim users.json manually.
     warn "Bootstrap failed (HTTP ${BOOTSTRAP_HTTP_CODE}): ${BOOTSTRAP_HTTP_BODY}"
-    warn "Login values are in ${CONFIG_DIR}/credentials — if login fails, stop the service,"
-    warn "remove ${DATA_DIR}/users.json, start again, then:"
-    warn "  curl -s -X POST http://127.0.0.1:8080/api/v1/auth/bootstrap -H 'Content-Type: application/json' \\"
-    warn "    -d '{\"username\":\"admin\",\"password\":\"<password-from-credentials>\"}'"
+    warn "Create the admin on this host with: dnsctl server bootstrap"
 }
 
 print_login_summary() {
@@ -1085,7 +1080,7 @@ print_login_summary() {
         echo "  dashboard sidebar; ${CONFIG_DIR}/credentials is not updated when you do."
     else
         echo "Dashboard: http://<this-host>:8080"
-        echo "Admin login was not written. Check ${CONFIG_DIR}/credentials or bootstrap manually."
+        echo "Log in with your existing user, or create the admin: dnsctl server bootstrap"
     fi
 }
 
@@ -1115,6 +1110,7 @@ Type=simple
 User=nothingdns
 Group=nothingdns
 WorkingDirectory=/var/lib/nothingdns
+EnvironmentFile=-/etc/nothingdns/nothingdns.env
 ExecStart=/usr/local/bin/nothingdns -config ${CONFIG_FILE}
 
 # Reload configuration on SIGHUP
@@ -1123,7 +1119,7 @@ ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=1048576
-TimeoutStopSec=30s
+TimeoutStopSec=90s
 
 # Security - bind to privileged ports without running as root
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW

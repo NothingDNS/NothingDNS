@@ -31,7 +31,8 @@ fi
 # 3. DNS query test
 echo -n "DNS Query: "
 if command -v dig &> /dev/null; then
-    if dig @localhost +short example.com A > /dev/null 2>&1; then
+    # dig succeeds for SERVFAIL and REFUSED as well; only an address counts.
+    if [ -n "$(dig @localhost +short "${NOTHINGDNS_CHECK_NAME:-example.com}" A 2>/dev/null | grep -v '^;')" ]; then
         echo "OK"
     else
         echo "FAIL"

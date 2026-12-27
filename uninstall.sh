@@ -68,7 +68,12 @@ restore_host_resolver() {
     sudo systemctl restart systemd-resolved 2>/dev/null || true
     if [ "$(readlink /etc/resolv.conf 2>/dev/null)" = "/run/systemd/resolve/resolv.conf" ] \
         && [ -f /run/systemd/resolve/stub-resolv.conf ]; then
-        sudo ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+        if [ -f /etc/resolv.conf.nothingdns-backup ] && [ ! -L /etc/resolv.conf.nothingdns-backup ]; then
+            # Before the installation it was the operator's own file.
+            sudo mv -f /etc/resolv.conf.nothingdns-backup /etc/resolv.conf
+        else
+            sudo ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+        fi
     fi
     sudo rm -f /etc/resolv.conf.nothingdns-backup
     if grep -qE '^nameserver[[:space:]]+127\.0\.0\.1' /etc/resolv.conf 2>/dev/null; then
@@ -132,8 +137,13 @@ prompt_cleanup() {
 
     # Non-interactive: don't remove config/data by default
     if [ "$remove_config" = true ]; then
-        info "Removing config files..."
-        sudo rm -rf "${CONFIG_DIR}"
+        if [ "$remove_data" = false ] && sudo grep -qsE '^[[:space:]]*encryption_key:' "${CONFIG_FILE}" "${CONFIG_DIR}/config.yaml"; then
+            warn "The data you keep is encrypted: keeping the config and the credentials file, which hold the key"
+            sudo find "${CONFIG_DIR}" -mindepth 1 -maxdepth 1 ! -name 'nothingdns.yaml*' ! -name config.yaml ! -name credentials ! -name nothingdns.env -exec rm -rf {} +
+        else
+            info "Removing config files..."
+            sudo rm -rf "${CONFIG_DIR}"
+        fi
     else
         info "Keeping config files (${CONFIG_DIR})"
     fi

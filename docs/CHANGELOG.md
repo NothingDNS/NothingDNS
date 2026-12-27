@@ -17,8 +17,21 @@ Run `nothingdns -validate-config` before upgrading; these are now errors instead
 
 `cache.enabled: false` now really turns the cache off, and `dnssec.signing.signature_validity` now also applies to answers.
 
+Helm chart:
+
+- `replicaCount` above 1 or autoscaling is refused while `persistence.enabled` is on: the pods shared one volume and lost each other's zones. Install one release per node.
+- `networkPolicy.ingressRules` is now applied as written, `ports` included. The API, DoT and XoT ports used to be open to everyone whatever the rules said.
+- `config.cluster.bind_addr` defaults to the pod's IP.
+
 ### Fixed
 
+- **Installers could destroy data**: `setup.sh` without a terminal (`curl ... | bash`) replaced an existing configuration. In `install.sh`, answering "y" to "Overwrite config?" generated a new storage key and discarded the old one, so the zone database could not be opened any more. A reinstall also deleted all dashboard users when `/etc/nothingdns/credentials` had no password. Configurations are now kept or backed up, and the storage key and the users always stay.
+- **`install.sh` stopped with an error under cron, cloud-init and Ansible**, and without root it took a running NothingDNS for a foreign DNS server on port 53.
+- **`update.sh` could leave the server stopped**: it stopped the service before all downloads were verified, and did not go back when the new version failed to start. It now downloads first, keeps the old binaries as `*.backup` and restores them.
+- **`uninstall.sh` deleted the storage key while keeping the encrypted data.**
+- **`backup.sh` wrote archives that everyone on the host could read**, secrets included, and archives with links that `restore.sh` refused. `restore.sh` left a configuration that the service user could not read.
+- **`health-check.sh` reported DNS as healthy** when the answer was `SERVFAIL` or `REFUSED`.
+- **Helm chart and Kubernetes manifests**: with TLS on the HTTP port, the probes failed and the pod was restarted forever. DoT never listened. Nodes of a cluster could not find each other. The "down" alert never fired. Port 53 could not be bound on some container runtimes. The plain manifests referred to a volume that does not exist, blocked the public upstream servers and cut off every other pod in the namespace.
 - **An ACL rule could match every client**: `networks: 10.0.0.0/8` or `types: A`, written as one value instead of a list, was dropped without a message, and a rule without networks matches everyone. An `allow` rule meant for one network then let all clients in, and a `deny` rule locked all of them out. One value is now read as a list of one, and an empty `networks:` or `types:` is refused.
 - **A missing configuration file started a server without its settings**: with `-config` naming a file that is not there, the server started on the built-in defaults, with no zones and no ACL, and did not say so. It now refuses to start. Without `-config`, the documented `/etc/nothingdns/nothingdns.yaml` is now used when there is no `config.yaml` in the working directory.
 - **`server.http` without `bind` listened on a random port**: the documented default `:8080` is now used.

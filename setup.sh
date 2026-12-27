@@ -234,13 +234,37 @@ create_config() {
 
     if [ -f "${config_file}" ]; then
         warn "Config already exists at ${config_file}"
+        REPLY=n
         if is_interactive; then
-            read -p "Overwrite? (y/N): " -n 1 -r; echo
-            if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-                info "Keeping existing config"
-                return 0
-            fi
+            read -p "Overwrite? A copy is kept. (y/N): " -n 1 -r; echo
         fi
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            info "Keeping existing config"
+            return 0
+        fi
+        local backup
+        backup="${config_file}.bak-$(date -u +%Y%m%d%H%M%S)"
+        sudo cp -p "${config_file}" "${backup}"
+        info "Copy of the old config: ${backup}"
+    fi
+
+    # data.db stays, so a key it is encrypted with has to stay as well.
+    local storage_key="" storage_key_line=""
+    if [ -f "${config_file}" ]; then
+        storage_key=$(sudo awk '
+            /^storage:/ { in_storage=1; next }
+            /^[^[:space:]#]/ { in_storage=0 }
+            in_storage && /^[[:space:]]*encryption_key:/ {
+                sub(/^[[:space:]]*encryption_key:[[:space:]]*/, "")
+                sub(/[[:space:]]+#.*$/, "")
+                gsub(/["\047]/, "")
+                print
+                exit
+            }
+        ' "${config_file}")
+    fi
+    if [ -n "${storage_key}" ]; then
+        storage_key_line="  encryption_key: \"${storage_key}\""
     fi
 
     local secret
@@ -321,6 +345,7 @@ metrics:
 # writable by the service user.
 storage:
   data_dir: /var/lib/nothingdns
+${storage_key_line}
 
 # Recursion (forwarding to upstreams, cached answers) only for loopback and
 # private networks, so the server is not an open resolver. Every client still
@@ -382,7 +407,7 @@ RESOLVED_CHANGED=false
 
 collect_port_53_listeners() {
     if command -v ss &> /dev/null; then
-        PORT_53_USERS=$(ss -tulpn 2>/dev/null | grep -E '[:.]53[[:space:]]' | grep -v nothingdns || true)
+        PORT_53_USERS=$(sudo ss -tulpn 2>/dev/null | grep -E '[:.]53[[:space:]]' | grep -v nothingdns || true)
     else
         PORT_53_USERS=""
     fi
@@ -570,11 +595,12 @@ Type=simple
 User=nothingdns
 Group=nothingdns
 WorkingDirectory=/var/lib/nothingdns
+EnvironmentFile=-/etc/nothingdns/nothingdns.env
 ExecStart=/usr/local/bin/nothingdns -config ${CONFIG_FILE}
 ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
 RestartSec=5s
-TimeoutStopSec=30s
+TimeoutStopSec=90s
 LimitNOFILE=1048576
 
 # Bind port 53 without running as root

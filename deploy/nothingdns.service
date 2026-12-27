@@ -51,15 +51,17 @@ StandardOutput=append:/var/log/nothingdns/server.log
 StandardError=append:/var/log/nothingdns/server.log
 SyslogIdentifier=nothingdns
 
-# Environment
-Environment=NOTHINGDNS_CONFIG=/etc/nothingdns/nothingdns.yaml
+# Values for ${NAME} references in the configuration, one NAME=value per line
+# ("-": the file is optional). Keep it readable by root only.
+EnvironmentFile=-/etc/nothingdns/nothingdns.env
 
 # Working directory
 WorkingDirectory=/var/lib/nothingdns
 
 # Timeout settings
 TimeoutStartSec=30
-TimeoutStopSec=30
+# Longer than shutdown_timeout (default 30s), or a slow stop ends in SIGKILL.
+TimeoutStopSec=90
 
 [Install]
 WantedBy=multi-user.target

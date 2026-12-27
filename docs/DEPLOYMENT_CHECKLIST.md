@@ -76,17 +76,11 @@ docker-compose up -d
 ### 3. Kubernetes Installation
 
 ```bash
-# Add Helm repo
-helm repo add nothingdns https://nothingdns.github.io/helm
-helm repo update
-
-# Install
-helm install my-release nothingdns/nothingdns \
+# From a clone of the repository; the chart is in no Helm repository
+helm install my-release deploy/helm/nothingdns \
   --set auth.authSecret="$(openssl rand -base64 32)" \
-  --set auth.adminPassword="$(openssl rand -base64 32)" \
-  --set config.server.port=53 \
-  --set config.upstream.servers[0]=1.1.1.1:53 \
-  --set config.upstream.servers[1]=8.8.8.8:53
+  --set auth.adminPassword="$(openssl rand -base64 24)" \
+  --set auth.storageEncryptionKey="$(openssl rand -hex 32)"
 ```
 
 ### 4. Configuration
@@ -107,16 +101,17 @@ sudo mkdir -p /var/log/nothingdns
 sudo mkdir -p /var/lib/nothingdns
 
 # Set permissions
-sudo chown -R 1000:1000 /etc/nothingdns
-sudo chown -R 1000:1000 /var/log/nothingdns
-sudo chown -R 1000:1000 /var/lib/nothingdns
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin nothingdns  # as in the systemd unit
+sudo chown root:nothingdns /etc/nothingdns /etc/nothingdns/tls
+sudo chmod 750 /etc/nothingdns /etc/nothingdns/tls
+sudo chown -R nothingdns:nothingdns /etc/nothingdns/zones /var/log/nothingdns /var/lib/nothingdns
 ```
 
 ### 6. Zone File Setup
 
 ```bash
 # Copy example zones
-cp examples/zones/example.com.zone /etc/nothingdns/zones/
+cp examples/example.com.zone /etc/nothingdns/zones/
 
 # Update config
 # zones:
@@ -128,14 +123,16 @@ cp examples/zones/example.com.zone /etc/nothingdns/zones/
 ### 1. File Permissions
 
 ```bash
-# Config file
-chmod 600 /etc/nothingdns/nothingdns.yaml
+# Config file: readable by the service user, not by others
+chown root:nothingdns /etc/nothingdns/nothingdns.yaml
+chmod 640 /etc/nothingdns/nothingdns.yaml
 
 # Zone files
 chmod 644 /etc/nothingdns/zones/*.zone
 
 # TLS certificates
-chmod 600 /etc/nothingdns/tls/*.key
+chown root:nothingdns /etc/nothingdns/tls/*.key
+chmod 640 /etc/nothingdns/tls/*.key
 ```
 
 ### 2. Enable TLS

@@ -1,6 +1,5 @@
-# VULN-053: Default-deny NetworkPolicy + explicit allow for NothingDNS
-# This ensures that even if a pod is misconfigured, it cannot receive
-# traffic from unexpected sources.
+# VULN-053: default-deny for the NothingDNS pods + explicit allow. Other pods
+# of the namespace are not affected.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -8,7 +7,9 @@ metadata:
   namespace: default
 spec:
   # Deny all ingress by default; explicitly allow what each role needs
-  podSelector: {}
+  podSelector:
+    matchLabels:
+      app: nothingdns
   policyTypes:
     - Ingress
     - Egress
@@ -33,53 +34,20 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Allow DoT and HTTP API/DoH from any client
+    # HTTP API/DoH from any client; metrics are protected by the token
     - ports:
         - protocol: TCP
-          port: 853
-        - protocol: TCP
           port: 8080
+        - protocol: TCP
+          port: 9153
   egress:
-    # Allow outbound DNS to upstream servers
+    # DNS to the upstream servers, inside or outside the cluster (no "to")
     - ports:
         - protocol: UDP
           port: 53
         - protocol: TCP
           port: 53
-      to:
-        - namespaceSelector: {}  # Allow upstream DNS anywhere
-    # Allow API server TLS (GitHub, etc.)
+    # HTTPS (blocklist downloads)
     - ports:
         - protocol: TCP
           port: 443
----
-# Allow cluster gossip between NothingDNS pods
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: nothingdns-allow-cluster
-  namespace: default
-spec:
-  podSelector:
-    matchLabels:
-      app: nothingdns
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    # Allow gossip port from other NothingDNS pods
-    - ports:
-        - protocol: UDP
-          port: 7946
-      from:
-        - podSelector:
-            matchLabels:
-              app: nothingdns
-  egress:
-    - ports:
-        - protocol: UDP
-          port: 7946
-      to:
-        - podSelector:
-            matchLabels:
-              app: nothingdns

@@ -120,7 +120,8 @@ mkdir -p -- "$(dirname "${CONFIG_FILE}")" "$(dirname "${ZONES_DIR}")" "$(dirname
 config_stage="$(mktemp "$(dirname "${CONFIG_FILE}")/.nothingdns-config.XXXXXX")"
 zones_stage="$(mktemp -d "$(dirname "${ZONES_DIR}")/.nothingdns-zones.XXXXXX")"
 data_stage="$(mktemp -d "$(dirname "${DATA_DIR}")/.nothingdns-data.XXXXXX")"
-install -m 0600 "${extract_dir}/config/nothingdns.yaml" "${config_stage}"
+# With the owner and mode of the original: the service user has to read it.
+cp -a -- "${extract_dir}/config/nothingdns.yaml" "${config_stage}"
 cp -a -- "${extract_dir}/zones/." "${zones_stage}/"
 cp -a -- "${extract_dir}/data/." "${data_stage}/"
 

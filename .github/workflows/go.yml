@@ -79,7 +79,10 @@ jobs:
         run: ./scripts/validate-shipped-configs.sh
 
       - name: Lint install scripts
-        run: shellcheck -S warning install.sh setup.sh update.sh config.sh uninstall.sh scripts/validate-shipped-configs.sh scripts/test-install-credentials.sh
+        run: shellcheck -S warning install.sh setup.sh update.sh config.sh uninstall.sh scripts/*.sh
+
+      - name: Test install, update and backup scripts
+        run: ./scripts/test-installers.sh
 
   binaries:
     runs-on: ubuntu-latest
@@ -255,6 +258,9 @@ jobs:
 
           test -s /tmp/nothingdns-helm-config.yaml
           go run ./cmd/nothingdns -config /tmp/nothingdns-helm-config.yaml -validate-config
+
+      - name: Test chart with different values
+        run: ./scripts/test-helm-chart.sh
 
       - name: Validate monitoring and XoT templates
         run: |

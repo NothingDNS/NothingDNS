@@ -119,15 +119,6 @@ stop_server() {
     fi
 }
 
-reset_runtime_users() {
-    info "Resetting runtime users..."
-    stop_server
-    rm -f "${DATA_DIR}/users.json"
-    start_server
-    wait_for_api 40 || return 1
-    return 0
-}
-
 print_login_summary() {
     load_credentials_admin
     echo ""
@@ -168,12 +159,11 @@ create_bootstrap_user() {
         return 0
     fi
 
-    write_credentials_admin "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
-
     local attempt=0 max_attempts=5
     while [ $attempt -lt $max_attempts ]; do
         post_bootstrap "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
         if bootstrap_succeeded; then
+            write_credentials_admin "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
             info "Bootstrap OK"
             return 0
         fi
@@ -185,16 +175,10 @@ create_bootstrap_user() {
         break
     done
 
+    BOOTSTRAP_PASS=""
     if echo "${BOOTSTRAP_HTTP_BODY}" | grep -qiE 'Old password required|already exists|Conflict|Invalid old password'; then
-        warn "Bootstrap blocked: ${BOOTSTRAP_HTTP_BODY}"
-        if reset_runtime_users; then
-            post_bootstrap "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
-            if bootstrap_succeeded; then
-                write_credentials_admin "${BOOTSTRAP_USER}" "${BOOTSTRAP_PASS}"
-                info "Bootstrap OK after reset"
-                return 0
-            fi
-        fi
+        info "The dashboard already has users; they are unchanged."
+        return 0
     fi
     warn "Bootstrap failed HTTP=${BOOTSTRAP_HTTP_CODE} body=${BOOTSTRAP_HTTP_BODY}"
     return 1
@@ -272,17 +256,16 @@ create_bootstrap_user
 [ "${BOOTSTRAP_PASS}" = "${PASS1}" ]
 echo "TEST 3 PASS"
 
-echo "======== TEST 4: wiped credentials + stale users.json reclaim ========"
+echo "======== TEST 4: wiped credentials keep the existing users ========"
 printf 'api_auth_secret: %s\n' "${AUTH_SECRET}" > "${CONFIG_DIR}/credentials"
 chmod 600 "${CONFIG_DIR}/credentials"
-[ -f "${DATA_DIR}/users.json" ]
+USERS_BEFORE=$(sha256sum < "${DATA_DIR}/users.json")
 create_bootstrap_user
-print_login_summary >/dev/null
-PASS4=$(grep '^password:' "${CONFIG_DIR}/credentials" | sed 's/^password:[[:space:]]*//')
-USER4=$(grep '^username:' "${CONFIG_DIR}/credentials" | sed 's/^username:[[:space:]]*//')
-[ -n "${PASS4}" ] && [ -n "${USER4}" ]
+[ "$(sha256sum < "${DATA_DIR}/users.json")" = "${USERS_BEFORE}" ]
+[ -z "${BOOTSTRAP_PASS}" ]
+! grep -q '^password:' "${CONFIG_DIR}/credentials" || exit 1
 LOGIN=$(curl -s -w '\n%{http_code}' -X POST "http://127.0.0.1:${HTTP_PORT}/api/v1/auth/login" \
-    -H 'Content-Type: application/json' -d "{\"username\":\"${USER4}\",\"password\":\"${PASS4}\"}")
+    -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"${PASS1}\"}")
 [ "$(printf '%s\n' "${LOGIN}" | tail -n1)" = "200" ]
 echo "TEST 4 PASS"
 

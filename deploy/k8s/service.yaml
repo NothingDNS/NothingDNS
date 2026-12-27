@@ -21,9 +21,6 @@ spec:
   - name: http
     port: 8080
     targetPort: 8080
-  - name: https
-    port: 853
-    targetPort: 853
   - name: metrics
     port: 9153
     targetPort: 9153
