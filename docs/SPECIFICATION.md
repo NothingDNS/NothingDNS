@@ -408,11 +408,14 @@ upstream:
 #### 6.1.1 Zone Signing
 - Online signing (sign at query time) or offline signing (pre-sign zone)
 - A zone carrying its own signatures (signed with `dnsctl dnssec sign-zone`,
-  or transferred signed from a primary) and no online signer is served with
-  them: an answer gets the stored RRSIG of its RRset, a negative answer the
+  or transferred signed from a primary) is served and transferred with them,
+  also when `dnssec.signing` is on for the other zones: an answer gets the stored RRSIG of its RRset, a negative answer the
   SOA's RRSIG and the stored NSEC or NSEC3 records proving it (NSEC3
   parameters from the zone's NSEC3PARAM).
-- RRSIG generation for all RRsets
+- RRSIG generation for all RRsets: every configured KSK signs the DNSKEY RRset,
+  every ZSK the other data (the KSK, when no ZSK is configured)
+- The DNSKEY RRset holds the configured keys and any DNSKEY records of the zone
+  file (a key being retired, another provider's key)
 - NSEC chain generation (RFC 4034)
 - NSEC3 with opt-out (RFC 5155)
 - Automatic NSEC/NSEC3 chain maintenance on zone changes

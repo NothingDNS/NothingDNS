@@ -221,9 +221,9 @@ yeniden başlatma gerekir.
 | `trust_anchor` | string | "" | evet | Trust anchor dosyası (boş = built-in) |
 | `ignore_time` | bool | `false` | evet | İmza geçerlilik zamanını ignore et (test için) |
 | `require_dnssec` | bool | `false` | evet | DNSSEC zorunlu — imzasız cevaplar SERVFAIL |
-| `signing.enabled` | bool | `false` | hayır (bir zone'un imzalayıcısı, zone başlangıçta ya da reload ile eklendiğinde kurulur ve yeniden başlatmaya kadar değişmez) | Yetkili zone'ları (yalnızca bir view'da tanımlı olanlar dahil) imzala; `dnssec.enabled` (doğrulama) kapalıyken de çalışır |
+| `signing.enabled` | bool | `false` | hayır (bir zone'un imzalayıcısı, zone başlangıçta ya da reload ile eklendiğinde kurulur ve yeniden başlatmaya kadar değişmez) | Yetkili zone'ları (yalnızca bir view'da tanımlı olanlar dahil) imzala; kendi imzalarını taşıyan zone'lar oldukları gibi sunulur; `dnssec.enabled` (doğrulama) kapalıyken de çalışır |
 | `signing.signature_validity` | duration | `720h` | hayır | İmza geçerlilik süresi |
-| `signing.keys` | []object | — | hayır | KSK/ZSK key tanımları (`private_key`, `type`, `algorithm`) |
+| `signing.keys` | []object | — | hayır | KSK/ZSK key tanımları (`private_key`, `type`, `algorithm`). Tüm KSK'lar DNSKEY kümesini, tüm ZSK'lar diğer verileri imzalar; ZSK yoksa verileri de KSK imzalar |
 | `signing.nsec3.iterations` | int | `0` | evet | NSEC3 iteration sayısı; en fazla 150 (daha büyük değerler doğrulamada reddedilir, RFC 9276), önerilen 0 |
 | `signing.nsec3.salt` | string | "" | evet | NSEC3 salt (hex) |
 | `signing.nsec3.opt_out` | bool | `false` | evet | NSEC3 opt-out: imzasız (DS'siz) delegasyonlar zincirden çıkarılır. RFC 9276 küçük zone'lar için önermez: doğrulayıcılar opt-out aralığındaki wildcard cevaplarını güvensiz (insecure) sayar |

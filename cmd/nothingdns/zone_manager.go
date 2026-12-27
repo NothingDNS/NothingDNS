@@ -158,6 +158,10 @@ func NewZoneManager(cfg *config.Config, logger *util.Logger) (*ZoneManager, erro
 	// served unsigned with a config that validated (F755).
 	if cfg.DNSSEC.Signing.Enabled {
 		for origin, z := range mgr.result.Zones {
+			if zonePresigned(z) {
+				logger.Infof("Zone %s carries its own signatures and is served with them, not signed with dnssec.signing.keys", origin)
+				continue // F970
+			}
 			signer, err := loadZoneSigner(z, cfg.DNSSEC.Signing)
 			if err != nil {
 				return nil, fmt.Errorf("loading zone signer for %s: %w", origin, err)

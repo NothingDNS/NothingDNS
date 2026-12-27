@@ -679,38 +679,11 @@ func (h *integratedHandler) buildSignedResponse(query *protocol.Message, records
 		rrs = append(rrs, rr)
 	}
 
-	// Sign the RRSet and add RRSIG to answers.
-	//
-	// Use Active ZSKs only — same RFC 7583 rationale as Signer.SignZone:
-	// Pre-Published / Retired keys must not produce signatures because
-	// validators can't (or no longer should) trust them. GetZSKs returns
-	// keys regardless of state, which during a rollover would emit RRSIGs
-	// that fail chain-of-trust at the validator → response Bogus.
-	if len(rrs) > 0 {
-		inception, expiration := onlineSignatureWindow()
-
-		// Find an Active ZSK for signing.
-		zsks := signer.GetActiveZSKs()
-		if len(zsks) > 0 {
-			zsk := zsks[0] // Use first Active ZSK
-			// An ANY answer holds several RRsets; each gets its own RRSIG
-			// (RFC 4035 §3.1.1). Signing them as one failed (F745).
-			for _, rrset := range rrsetsByType(rrs) {
-				rrsig, err := signer.SignRRSet(
-					rrset,
-					zsk,
-					dnssecSignatureUnixTime(inception),
-					dnssecSignatureUnixTime(expiration),
-				)
-				if err == nil && rrsig != nil {
-					resp.AddAnswer(rrsig)
-					h.logger.Debugf("Added RRSIG for %s", query.Questions[0].Name.String())
-				} else if err != nil {
-					// Answer still goes out, but unsigned — validating resolvers
-					// will treat it as Bogus, so make the cause visible.
-					h.logger.Warnf("Failed to sign RRset for %s: %v", query.Questions[0].Name.String(), err)
-				}
-			}
+	// An ANY answer holds several RRsets; each gets its own signatures
+	// (RFC 4035 §3.1.1). Signing them as one failed (F745).
+	for _, rrset := range rrsetsByType(rrs) {
+		for _, rrsig := range h.signOnline(signer, rrset) {
+			resp.AddAnswer(rrsig)
 		}
 	}
 
@@ -1408,7 +1381,9 @@ func (h *integratedHandler) ensureZoneSigners() {
 		zones[origin] = z
 	}
 	for origin, z := range managed {
-		zones[origin] = z
+		if !zonePresigned(z) { // served as signed (F970)
+			zones[origin] = z
+		}
 	}
 	current := h.zoneSigners
 	var missing []*zone.Zone

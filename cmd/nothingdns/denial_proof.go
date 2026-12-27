@@ -44,35 +44,13 @@ func (h *integratedHandler) addDenialProof(resp *protocol.Message, z *zone.Zone,
 		return
 	}
 
-	h.zoneSignersMu.RLock()
-	signer, ok := h.zoneSigners[z.Origin]
-	h.zoneSignersMu.RUnlock()
-	if !ok || signer == nil {
+	signer := h.signerOf(z)
+	if signer == nil {
 		h.addStoredDenialProof(resp, z, qname, kind) // F753
 		return
 	}
-	zsks := signer.GetActiveZSKs()
-	if len(zsks) == 0 {
-		return
-	}
-	zsk := zsks[0]
-
-	inception, expiration := onlineSignatureWindow()
 	sign := func(rrs []*protocol.ResourceRecord) {
-		if len(rrs) == 0 {
-			return
-		}
-		rrsig, err := signer.SignRRSet(rrs, zsk,
-			dnssecSignatureUnixTime(inception), dnssecSignatureUnixTime(expiration))
-		if err != nil {
-			// The answer still goes out; without the signature a validator
-			// will call it Bogus, so make the reason visible.
-			h.logger.Warnf("Failed to sign denial RRset for %s: %v", z.Origin, err)
-			return
-		}
-		if rrsig != nil {
-			resp.Authorities = append(resp.Authorities, rrsig)
-		}
+		resp.Authorities = append(resp.Authorities, h.signOnline(signer, rrs)...)
 	}
 
 	// The SOA proves the negative TTL and must itself be signed.

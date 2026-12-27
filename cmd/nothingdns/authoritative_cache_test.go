@@ -114,7 +114,7 @@ func TestAuthoritativeCacheKey_SkipsSignerDependentAnswers(t *testing.T) {
 		{Name: "www.example.com.", TTL: 300, Class: "IN", Type: "A", RData: "192.0.2.1"},
 	})
 	z := h.zones["example.com."]
-	h.zoneSigners = map[string]*dnssec.Signer{"example.com.": nil}
+	h.zoneSigners = map[string]*dnssec.Signer{"example.com.": dnssec.NewSigner("example.com.", dnssec.DefaultSignerConfig())}
 
 	if key := h.authoritativeCacheKey(z, "www.example.com.", protocol.TypeA, true); key != "" {
 		t.Errorf("signed zone, DO=1: key = %q, want uncached", key)

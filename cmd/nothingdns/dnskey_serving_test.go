@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nothingdns/nothingdns/internal/dnssec"
@@ -188,9 +189,10 @@ func TestDNSKEY_UnsignedZoneUnaffected(t *testing.T) {
 	}
 }
 
-// TestDNSKEY_ZoneFileRecordsWin: an operator who put DNSKEY records in the
-// zone file keeps serving those, not the signer's.
-func TestDNSKEY_ZoneFileRecordsWin(t *testing.T) {
+// TestDNSKEY_ZoneFileRecordsServed: DNSKEY records an operator put in the zone
+// file are served with the signer's. This test used to want them alone, but the
+// answers are signed with the signer's keys, so that zone was Bogus (F971).
+func TestDNSKEY_ZoneFileRecordsServed(t *testing.T) {
 	h := signedTestHandler(t)
 	z := h.zones["signed.test."]
 	z.Records["signed.test."] = append(z.Records["signed.test."], zone.Record{
@@ -204,13 +206,16 @@ func TestDNSKEY_ZoneFileRecordsWin(t *testing.T) {
 	if w.msg == nil {
 		t.Fatal("no response")
 	}
-	count := 0
+	count, fromFile := 0, 0
 	for _, rr := range w.msg.Answers {
 		if rr.Type == protocol.TypeDNSKEY {
 			count++
+			if strings.Contains(rr.Data.String(), "AwEAAaaa") {
+				fromFile++
+			}
 		}
 	}
-	if count != 1 {
-		t.Errorf("%d DNSKEY records, want the 1 from the zone file", count)
+	if count != 3 || fromFile != 1 {
+		t.Errorf("%d DNSKEY records, %d from the zone file; want the signer's 2 and 1", count, fromFile)
 	}
 }

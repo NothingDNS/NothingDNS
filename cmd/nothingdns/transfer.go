@@ -9,6 +9,7 @@ import (
 	"github.com/nothingdns/nothingdns/internal/dnssec"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -254,7 +255,10 @@ func (h *integratedHandler) signTransferRecords(origin string, records []*protoc
 		return records
 	}
 	signer := h.zoneSignerFor(origin)
-	if signer == nil {
+	if signer == nil || slices.ContainsFunc(records, func(rr *protocol.ResourceRecord) bool {
+		sig, ok := rr.Data.(*protocol.RDataRRSIG)
+		return ok && sig.TypeCovered == protocol.TypeSOA
+	}) { // or the zone carries its own signatures (F970)
 		return records
 	}
 	soa := records[0]

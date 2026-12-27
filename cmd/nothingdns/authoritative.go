@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,10 +75,7 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, view map[string]*z
 		}
 		// A signed zone signs its GeoDNS answer too: an unsigned
 		// RRset in a signed zone is Bogus to a validator (F741).
-		h.zoneSignersMu.RLock()
-		signer := h.zoneSigners[z.Origin]
-		h.zoneSignersMu.RUnlock()
-		resp := h.buildSignedResponse(r, []zone.Record{*geoRec}, signer, wantsDNSSEC)
+		resp := h.buildSignedResponse(r, []zone.Record{*geoRec}, h.signerOf(z), wantsDNSSEC)
 		if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
 			if err != nil {
 				h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
@@ -111,12 +109,11 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, view map[string]*z
 	// A zone signed from configured keys carries no DNSKEY records in its
 	// file, so the lookup below finds nothing and the query fell through to
 	// NODATA. The zone then served RRSIGs referencing keys no resolver could
-	// fetch — signed, but unvalidatable by anyone. Zone-file DNSKEY records,
-	// if present, take precedence and are served by the exact-match path.
-	if qtype == protocol.TypeDNSKEY && canonicalize(qname) == canonicalize(z.Origin) {
-		if len(z.Lookup(qname, "DNSKEY")) == 0 && h.serveZoneDNSKEY(w, r, q, z, wantsDNSSEC) {
-			return true
-		}
+	// fetch — signed, but unvalidatable by anyone. DNSKEY records the file does
+	// hold are added to the keys that sign (F971).
+	if qtype == protocol.TypeDNSKEY && canonicalize(qname) == canonicalize(z.Origin) &&
+		h.serveZoneDNSKEY(w, r, q, z, wantsDNSSEC) {
+		return true
 	}
 	// F488: a zone served with NSEC3 denial publishes its parameters at the
 	// apex (RFC 5155 §7.3).
@@ -139,10 +136,7 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, view map[string]*z
 	records := z.Lookup(qname, typeToString(qtype))
 	if len(records) > 0 {
 		var resp *protocol.Message
-		h.zoneSignersMu.RLock()
-		signer, ok := h.zoneSigners[z.Origin]
-		h.zoneSignersMu.RUnlock()
-		if ok && wantsDNSSEC {
+		if signer := h.signerOf(z); signer != nil && wantsDNSSEC {
 			resp = h.buildSignedResponse(r, records, signer, true)
 		} else {
 			resp = h.buildResponse(r, records)
@@ -280,10 +274,7 @@ func (h *integratedHandler) authoritativeCacheKey(z *zone.Zone, qname string, qt
 		return ""
 	}
 	if wantsDNSSEC || qtype == protocol.TypeDNSKEY || qtype == protocol.TypeNSEC3PARAM {
-		h.zoneSignersMu.RLock()
-		_, signed := h.zoneSigners[z.Origin]
-		h.zoneSignersMu.RUnlock()
-		if signed {
+		if h.signerOf(z) != nil {
 			return ""
 		}
 	}
@@ -373,7 +364,7 @@ func (h *integratedHandler) buildWildcardResponse(r *protocol.Message, z *zone.Z
 	if !signed {
 		return resp // unsigned zone (or signing failed, logged)
 	}
-	presigned := h.zoneSignerFor(z.Origin) == nil
+	presigned := h.signerOf(z) == nil
 	for _, proof := range h.wildcardAnswerRRs(z, r.Questions[0].Name.String(), strings.TrimPrefix(wildcard, "*.")) {
 		if presigned { // serve the zone's own NSEC, which its RRSIG covers (F753)
 			if proof = storedRecord(z, proof.Name.String(), proof.Type); proof == nil {
@@ -502,36 +493,20 @@ func (h *integratedHandler) buildReferralResponse(query *protocol.Message, z *zo
 	return resp
 }
 
-// signZoneRRSet signs rrs with z's active ZSK. It returns nil when the zone
-// has no signer or active ZSK, or signing fails. A presigned zone returns
+// signZoneRRSet signs rrs with z's active keys (signOnline). It returns nil when
+// the zone has no signer or signing fails. A presigned zone returns
 // every stored RRSIG over the RRset: in an algorithm or key rollover only
 // some may verify against the published DNSKEYs (RFC 4035 §3.1.1, F866).
 func (h *integratedHandler) signZoneRRSet(z *zone.Zone, rrs []*protocol.ResourceRecord) []*protocol.ResourceRecord {
 	if z == nil || len(rrs) == 0 {
 		return nil
 	}
-	h.zoneSignersMu.RLock()
-	signer, ok := h.zoneSigners[z.Origin]
-	h.zoneSignersMu.RUnlock()
-	if !ok || signer == nil {
+	signer := h.signerOf(z)
+	if signer == nil {
 		// A zone carrying its own signatures: its stored RRSIGs (F753).
 		return storedRRSIGs(z, rrs[0].Name.String(), rrs[0].Type)
 	}
-	zsks := signer.GetActiveZSKs()
-	if len(zsks) == 0 {
-		return nil
-	}
-	inception, expiration := onlineSignatureWindow()
-	rrsig, err := signer.SignRRSet(rrs, zsks[0],
-		dnssecSignatureUnixTime(inception), dnssecSignatureUnixTime(expiration))
-	if err != nil {
-		h.logger.Warnf("Failed to sign %s RRset in %s: %v", typeToString(rrs[0].Type), z.Origin, err)
-		return nil
-	}
-	if rrsig == nil {
-		return nil
-	}
-	return []*protocol.ResourceRecord{rrsig}
+	return h.signOnline(signer, rrs)
 }
 
 // dsAnsweredByParent reports whether the zone at origin must pass a DS query
@@ -948,7 +923,10 @@ func (h *integratedHandler) buildCNAMEResponse(query *protocol.Message, cnameRec
 }
 
 // serveZoneDNSKEY answers a DNSKEY query at the apex from the zone's signing
-// keys, signing the RRset with an active KSK.
+// keys and the DNSKEY records in its file, signing the RRset with the active
+// KSKs. File records alone went out before, signed by the ZSK like other data
+// and without the configured keys they did not name, which left the whole zone
+// Bogus (F971); SignZone publishes the same union.
 //
 // RFC 4035 §2.2: the DNSKEY RRset at the apex is signed by the key-signing
 // key, which is what a validator follows down from the parent's DS record.
@@ -957,10 +935,8 @@ func (h *integratedHandler) buildCNAMEResponse(query *protocol.Message, cnameRec
 // Returns false when there is no signer for the zone or it holds no keys, so
 // the caller continues with normal zone processing.
 func (h *integratedHandler) serveZoneDNSKEY(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, z *zone.Zone, wantsDNSSEC bool) bool {
-	h.zoneSignersMu.RLock()
-	signer, ok := h.zoneSigners[z.Origin]
-	h.zoneSignersMu.RUnlock()
-	if !ok || signer == nil {
+	signer := h.signerOf(z)
+	if signer == nil {
 		return false
 	}
 
@@ -976,6 +952,16 @@ func (h *integratedHandler) serveZoneDNSKEY(w server.ResponseWriter, r *protocol
 	if len(dnskeys) == 0 {
 		return false
 	}
+	if inFile := zoneRecordsToRRs(dnskeys[0].Name, z.Lookup(z.Origin, "DNSKEY"), z.Origin); len(inFile) > 0 {
+		for _, rr := range inFile {
+			if !slices.ContainsFunc(dnskeys, func(k *protocol.ResourceRecord) bool { return k.Data.String() == rr.Data.String() }) {
+				dnskeys = append(dnskeys, rr)
+			}
+		}
+		for _, rr := range dnskeys {
+			rr.TTL = inFile[0].TTL // one TTL per RRset (RFC 2181 §5.2)
+		}
+	}
 
 	resp := &protocol.Message{
 		Header: protocol.Header{
@@ -990,17 +976,8 @@ func (h *integratedHandler) serveZoneDNSKEY(w server.ResponseWriter, r *protocol
 	}
 
 	if wantsDNSSEC {
-		if ksks := signer.GetActiveKSKs(); len(ksks) > 0 {
-			inception, expiration := onlineSignatureWindow()
-			rrsig, sigErr := signer.SignRRSet(dnskeys, ksks[0],
-				dnssecSignatureUnixTime(inception), dnssecSignatureUnixTime(expiration))
-			if sigErr == nil && rrsig != nil {
-				resp.AddAnswer(rrsig)
-			} else if sigErr != nil {
-				// The RRset still goes out; an unsigned DNSKEY set is what a
-				// validator will reject, so make the reason visible.
-				h.logger.Warnf("Failed to sign DNSKEY RRset for %s: %v", z.Origin, sigErr)
-			}
+		for _, rrsig := range h.signOnline(signer, dnskeys) {
+			resp.AddAnswer(rrsig)
 		}
 	}
 
@@ -1018,10 +995,7 @@ func (h *integratedHandler) serveZoneDNSKEY(w server.ResponseWriter, r *protocol
 // served with NSEC3 denial. Returns false when the zone is unsigned or uses
 // NSEC, so the caller falls through to NODATA.
 func (h *integratedHandler) serveZoneNSEC3PARAM(w server.ResponseWriter, r *protocol.Message, z *zone.Zone, wantsDNSSEC bool) bool {
-	h.zoneSignersMu.RLock()
-	signer := h.zoneSigners[z.Origin]
-	h.zoneSignersMu.RUnlock()
-	if signer == nil {
+	if h.signerOf(z) == nil {
 		return false
 	}
 	rr := h.nsec3ParamRR(z)

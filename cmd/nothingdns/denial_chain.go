@@ -445,10 +445,7 @@ func (c *denialChain) nsec3Denial(qname string, kind denialKind) []string {
 // configured denial mode.
 func (h *integratedHandler) denialChainFor(z *zone.Zone) *denialChain {
 	var apexExtra []uint16
-	h.zoneSignersMu.RLock()
-	signer := h.zoneSigners[z.Origin]
-	h.zoneSignersMu.RUnlock()
-	if signer != nil && len(signer.GetKeys()) > 0 {
+	if signer := h.signerOf(z); signer != nil && len(signer.GetKeys()) > 0 {
 		apexExtra = append(apexExtra, protocol.TypeDNSKEY) // step 1b serves it
 	}
 	params := h.nsec3ParamsFor()
@@ -597,7 +594,7 @@ func denialTTL(z *zone.Zone) uint32 {
 // the next closer name). F512.
 func (h *integratedHandler) wildcardAnswerRRs(z *zone.Zone, qname, ce string) []*protocol.ResourceRecord {
 	c := h.denialChainFor(z)
-	if h.zoneSignerFor(z.Origin) == nil && zonePresigned(z) {
+	if zonePresigned(z) {
 		c = h.presignedDenialChain(z) // the zone's own chain (F757)
 	}
 	nc := nextCloser(qname, canonicalize(ce))
@@ -631,7 +628,7 @@ func (h *integratedHandler) wildcardAnswerRRs(z *zone.Zone, qname, ce string) []
 // insecureDelegationProof returns the records proving the delegation at cut
 // has no DS (RFC 4035 §3.1.4 / RFC 5155 §7.2.7).
 func (h *integratedHandler) insecureDelegationProof(z *zone.Zone, cut string) []*protocol.ResourceRecord {
-	if h.zoneSignerFor(z.Origin) == nil && zonePresigned(z) {
+	if zonePresigned(z) {
 		// The zone's own NSEC/NSEC3, which its stored RRSIGs cover: a chain
 		// rebuilt here is NSEC even for an NSEC3 zone and has none (F864).
 		return h.storedDenialRecords(z, cut, denialNoData)
