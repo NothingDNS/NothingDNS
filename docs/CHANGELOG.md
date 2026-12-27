@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Secondaries could end up with a different zone after a primary's zone went back to an older serial**: the changes recorded for incremental transfers (IXFR) were kept when a zone was deleted and created again, or when an older zone file was loaded. If the new zone then reached a recorded serial through the API or the dashboard, a secondary could be sent the old zone's changes. It then had the primary's serial but not its data, so it saw nothing to fetch. The recorded changes are now dropped when the serial goes back or the zone is removed, and the secondary gets the full zone. Upgrading does not repair a secondary that already differs: change any record on the primary through the API or the dashboard once.
+- **GeoDNS rules were skipped behind an alias**: with `www CNAME cdn` in a zone and a rule for `cdn`, only a query for `cdn` itself got the regional address. A query for `www` got the address in the zone file, the same for every client, or `NXDOMAIN` if the name existed only in the rule. The same happened behind wildcard CNAME and DNAME records and in split-horizon views. Rules now apply at the end of the alias as well, so clients that use such an alias start to get regional answers.
+- **GeoDNS rules of type `CNAME` answered only CNAME queries**: an address query for the name got an empty answer, or followed the CNAME in the zone file instead of the rule. The rule's CNAME is now followed for every record type the name has no data for in the zone, except at the zone apex.
 
 ## [1.5.1] — 2026-12-27
 

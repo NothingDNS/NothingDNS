@@ -18,6 +18,8 @@
 package main
 
 import (
+	"net"
+
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/server"
 	"github.com/nothingdns/nothingdns/internal/zone"
@@ -131,6 +133,10 @@ func (h *integratedHandler) resolveChainTarget(w server.ResponseWriter, r *proto
 	var out cnameTarget
 	qtypeStr := typeToString(qtype)
 	current := canonicalize(target)
+	var client net.IP
+	if w != nil {
+		client = w.ClientInfo().IP()
+	}
 	// A name seen before means a loop (e.g. "* CNAME x" with x itself
 	// wildcard-covered): stop instead of re-emitting the same RRsets up to
 	// maxChainSteps times (F636).
@@ -153,6 +159,15 @@ func (h *integratedHandler) resolveChainTarget(w server.ResponseWriter, r *proto
 		if cut {
 			// The child is not hosted here (it would be the longer origin).
 			out.answers = append(out.answers, h.resolveExternalCNAMETarget(w, r, current, qtype)...)
+			return out
+		}
+		if geoRec := h.geoRecord(z, current, qtype, client); geoRec != nil {
+			rrs := zoneRecordsToRRs(owner, []zone.Record{*geoRec}, z.Origin)
+			out.answers = h.signedRRsets(out.answers, z, rrs, sign)
+			if geoRec.Type == "CNAME" && qtype != protocol.TypeCNAME {
+				current = canonicalize(geoRec.RData)
+				continue
+			}
 			return out
 		}
 		if redirect {
@@ -186,7 +201,7 @@ func (h *integratedHandler) resolveChainTarget(w server.ResponseWriter, r *proto
 			}
 		}
 		probe := &protocol.Message{Questions: []*protocol.Question{{Name: owner, QType: qtype, QClass: protocol.ClassIN}}}
-		if !z.NodeExists(current) {
+		if !z.NodeExists(current) && !h.geoNameAtOrBelow(current) {
 			wcRecords, wildcard, wcFound := z.LookupWildcard(current, qtypeStr)
 			if wcFound && len(wcRecords) > 0 {
 				resp := h.buildWildcardResponse(probe, z, wildcard, wcRecords, sign)

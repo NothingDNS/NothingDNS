@@ -723,6 +723,11 @@ blocklist:
 #### 9.2.2 Geo-Based Responses
 - Per-domain, per-type geo routing rules
 - Fallback chain: ASN → country → continent → default (there is no city level)
+- A rule also applies where a CNAME, wildcard CNAME or DNAME in a local zone
+  leads to its name
+- A rule of type `CNAME` is followed for every record type the name has no data
+  for in the zone; at the zone apex it answers CNAME queries only.
+  Its target is an absolute name, with or without the final dot
 - The decision uses the address the query arrived from; EDNS Client Subnet is
   not consulted (§9.4)
 

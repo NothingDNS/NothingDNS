@@ -67,36 +67,24 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 	}
 
 	// ── Step 1: GeoDNS override ──
-	if h.security.GeoEngine != nil {
-		clientIP := w.ClientInfo().IP()
-		if clientIP != nil {
-			typeStr := typeToString(qtype)
-			if geoRData := h.security.GeoEngine.Resolve(qname, typeStr, clientIP); geoRData != "" {
-				geoRecords := []zone.Record{
-					{
-						Name:  qname,
-						Type:  typeStr,
-						TTL:   z.DefaultTTL,
-						Class: "IN",
-						RData: geoRData,
-					},
-				}
-				// A signed zone signs its GeoDNS answer too: an unsigned
-				// RRset in a signed zone is Bogus to a validator (F741).
-				h.zoneSignersMu.RLock()
-				signer := h.zoneSigners[z.Origin]
-				h.zoneSignersMu.RUnlock()
-				resp := h.buildSignedResponse(r, geoRecords, signer, wantsDNSSEC)
-				if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
-					if err != nil {
-						h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
-					}
-					return true
-				}
-				reply(w, r, resp)
-				return true
-			}
+	if geoRec := h.geoRecord(z, qname, qtype, w.ClientInfo().IP()); geoRec != nil {
+		if geoRec.Type == "CNAME" && qtype != protocol.TypeCNAME {
+			return false // the caller follows it, like a CNAME in the zone
 		}
+		// A signed zone signs its GeoDNS answer too: an unsigned
+		// RRset in a signed zone is Bogus to a validator (F741).
+		h.zoneSignersMu.RLock()
+		signer := h.zoneSigners[z.Origin]
+		h.zoneSignersMu.RUnlock()
+		resp := h.buildSignedResponse(r, []zone.Record{*geoRec}, signer, wantsDNSSEC)
+		if handled, err := h.checkRPZResponseIPWithError(w, r, q, resp); handled || err != nil {
+			if err != nil {
+				h.logger.Warnf("RPZ response write failed for %s: %v", qname, err)
+			}
+			return true
+		}
+		reply(w, r, resp)
+		return true
 	}
 
 	// ── Step 1a: Answer cache ──
@@ -729,31 +717,6 @@ type cnameChainResult struct {
 	loopDetected bool
 }
 
-// chaseCNAMEInZones follows a CNAME chain across all local zones starting
-// from the given name. It collects every CNAME record encountered and
-// stops when the target name is not a CNAME in any local zone, or when
-// a loop is detected (max chain depth exceeded or revisited name).
-//
-// The caller must NOT hold zonesMu; this method acquires the read lock
-// internally as needed.
-func (h *integratedHandler) chaseCNAMEInZones(name string) cnameChainResult {
-	return chaseCNAMEChain(name, func(current string) (*zone.Record, *zone.Zone) {
-		h.zonesMu.RLock()
-		defer h.zonesMu.RUnlock()
-		return h.findCNAMEInZonesLocked(current)
-	})
-}
-
-// chaseCNAMEInZoneSet is chaseCNAMEInZones restricted to one set of zones.
-// Split-horizon views need it: a CNAME must be followed inside the view that
-// answered, never across the whole server, or one horizon's aliases would
-// resolve against another horizon's data.
-func chaseCNAMEInZoneSet(name string, zones map[string]*zone.Zone) cnameChainResult {
-	return chaseCNAMEChain(name, func(current string) (*zone.Record, *zone.Zone) {
-		return findCNAMEIn(zones, current)
-	})
-}
-
 // chaseCNAMEChain walks a CNAME chain, asking lookup for the next link.
 func chaseCNAMEChain(name string, lookup func(string) (*zone.Record, *zone.Zone)) cnameChainResult {
 	const maxCNAMEDepth = 16
@@ -788,25 +751,15 @@ func chaseCNAMEChain(name string, lookup func(string) (*zone.Record, *zone.Zone)
 	return result
 }
 
-// findCNAMEInZonesLocked searches all authoritative zones for a CNAME record
-// for the given name. The caller must hold zonesMu (at least RLock).
-// Returns nil if no CNAME is found.
-//
-// File-loaded zones keep the BIND-relative forms in Record.Name/RData
-// ("al" / "www") while the Records map key is fully qualified. The
-// returned copy is qualified against the owning zone's origin so callers
-// can build wire answers and chase the chain with absolute names —
-// serving the raw relative forms produced answers like "al. CNAME www."
-// (owner and target both wrong, chain resolution broken).
-func (h *integratedHandler) findCNAMEInZonesLocked(name string) (*zone.Record, *zone.Zone) {
-	return findCNAMEIn(h.localZonesLocked(), name)
-}
-
 // findCNAMEIn searches one set of zones for a CNAME at name, and returns it
 // with the zone it came from. F519: only the zone authoritative for name
 // (longest origin) is consulted, and not for a name at or below one of its
 // zone cuts or below a DNAME — that data is the child's, or occluded (RFC
 // 6672 §2.4); any zone in map order used to answer.
+//
+// File-loaded zones keep BIND-relative forms in Record.Name/RData ("al" /
+// "www"); the returned copy is qualified against the zone's origin, so callers
+// can build wire answers and follow the chain with absolute names.
 func findCNAMEIn(zones map[string]*zone.Zone, name string) (*zone.Record, *zone.Zone) {
 	cname := canonicalize(name)
 	z := authoritativeZoneIn(zones, cname)

@@ -25,7 +25,7 @@ func TestCNAMEChainFromRelativeZoneFile(t *testing.T) {
 	h := newTestHandler()
 	h.zones = map[string]*zone.Zone{"smoke.test.": z}
 
-	res := h.chaseCNAMEInZones("al.smoke.test.")
+	res := h.chaseCNAMEForClient("al.smoke.test.", nil, protocol.TypeA, nil)
 	if res.loopDetected {
 		t.Fatal("unexpected loop")
 	}

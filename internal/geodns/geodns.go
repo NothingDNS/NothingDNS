@@ -415,6 +415,16 @@ func (e *Engine) Resolve(domain, rtype string, clientIP net.IP) string {
 	return ""
 }
 
+// HasRule reports whether a rule exists for domain and rtype.
+func (e *Engine) HasRule(domain, rtype string) bool {
+	if !e.enabled {
+		return false
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.rules[ruleKey(domain, rtype)] != nil
+}
+
 // SetRule adds or updates a geo rule.
 func (e *Engine) SetRule(domain, rtype string, rec *GeoRecord) {
 	e.mu.Lock()

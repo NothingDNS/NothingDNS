@@ -4194,7 +4194,7 @@ func TestBuildCNAMEResponse(t *testing.T) {
 	}
 }
 
-// --- chaseCNAMEInZones tests ---
+// --- chaseCNAMEForClient tests ---
 
 func TestChaseCNAMEInZones_Loop(t *testing.T) {
 	h := newTestHandler()
@@ -4202,7 +4202,7 @@ func TestChaseCNAMEInZones_Loop(t *testing.T) {
 		{Name: "a.example.com.", TTL: 300, Class: "IN", Type: "CNAME", RData: "b.example.com."},
 		{Name: "b.example.com.", TTL: 300, Class: "IN", Type: "CNAME", RData: "a.example.com."},
 	})
-	result := h.chaseCNAMEInZones("a.example.com.")
+	result := h.chaseCNAMEForClient("a.example.com.", nil, protocol.TypeA, nil)
 	if !result.loopDetected {
 		t.Error("expected loop detected")
 	}
@@ -4634,7 +4634,7 @@ func TestBuildCNAMEResponse_WithTargets(t *testing.T) {
 	}
 }
 
-// --- chaseCNAMEInZones with chain ---
+// --- chaseCNAMEForClient with chain ---
 
 func TestChaseCNAMEInZones_Chain(t *testing.T) {
 	h := newTestHandler()
@@ -4642,7 +4642,7 @@ func TestChaseCNAMEInZones_Chain(t *testing.T) {
 		{Name: "a.example.com.", TTL: 300, Class: "IN", Type: "CNAME", RData: "b.example.com."},
 		{Name: "b.example.com.", TTL: 300, Class: "IN", Type: "A", RData: "192.168.1.1"},
 	})
-	result := h.chaseCNAMEInZones("a.example.com.")
+	result := h.chaseCNAMEForClient("a.example.com.", nil, protocol.TypeA, nil)
 	if result.loopDetected {
 		t.Error("unexpected loop detected")
 	}
@@ -4917,7 +4917,7 @@ func TestChaseCNAMEInZones_NoMatch(t *testing.T) {
 	addZoneRecords(t, h, "example.com.", []zone.Record{
 		{Name: "www.example.com.", TTL: 300, Class: "IN", Type: "A", RData: "192.168.1.1"},
 	})
-	result := h.chaseCNAMEInZones("www.example.com.")
+	result := h.chaseCNAMEForClient("www.example.com.", nil, protocol.TypeA, nil)
 	if result.loopDetected {
 		t.Error("expected no loop")
 	}

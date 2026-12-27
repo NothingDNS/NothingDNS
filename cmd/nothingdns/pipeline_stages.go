@@ -427,7 +427,7 @@ func splitHorizonStage(h *integratedHandler) Stage {
 
 // answerViewCNAME resolves a CNAME chain within a single view's zones.
 func (h *integratedHandler) answerViewCNAME(q *query, w server.ResponseWriter, vzMap map[string]*zone.Zone) (bool, error) {
-	result := chaseCNAMEInZoneSet(q.qname, vzMap)
+	result := h.chaseCNAMEForClient(q.qname, vzMap, q.qtype, w.ClientInfo().IP())
 	if result.loopDetected {
 		h.logger.Warnf("CNAME loop detected for %s in view zones", q.qname)
 		sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure,
@@ -510,7 +510,7 @@ func cnameStage(h *integratedHandler) Stage {
 			return false, nil // no zone match means this stage doesn't apply
 		}
 
-		result := h.chaseCNAMEInZones(q.qname)
+		result := h.chaseCNAMEForClient(q.qname, nil, q.qtype, w.ClientInfo().IP())
 		if result.loopDetected {
 			h.logger.Warnf("CNAME loop detected for %s", q.qname)
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDEOtherError, "CNAME loop detected")
