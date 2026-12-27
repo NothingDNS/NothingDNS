@@ -3271,6 +3271,16 @@ const OpenAPISpec = `{
                 }
               }
             }
+          },
+          "500": {
+            "description": "The zone file could not be removed; the zone is still served",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }

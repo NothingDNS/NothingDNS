@@ -326,6 +326,13 @@ func (s *Server) handleDeleteZone(w http.ResponseWriter, r *http.Request, name s
 	}); !ok {
 		return
 	} else if err != nil {
+		// A zone that is still there is not "not found": a client would take
+		// that for deleted (F1017).
+		if _, ok := s.zoneManager.Get(name); ok {
+			util.Warnf("api: deleting zone %s failed: %v", name, err)
+			s.writeError(w, http.StatusInternalServerError, "Failed to delete zone")
+			return
+		}
 		s.writeError(w, http.StatusNotFound, sanitizeError(err, "Failed to delete zone"))
 		return
 	}

@@ -263,6 +263,7 @@ curl -s -X DELETE http://127.0.0.1:8080/api/v1/zones/example.org. -H "Authorizat
 | Status | Error | Cause |
 |--------|-------|-------|
 | `404` | `zone example.org. not found` | Unknown zone, or the zone file in `zone_dir` could not be deleted |
+| `500` | `Failed to delete zone` | The zone file could not be removed; the zone is still served |
 | `421` | `not the Raft leader; ...` | Raft follower |
 
 ---
