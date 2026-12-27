@@ -1041,7 +1041,7 @@ sequenceDiagram
 
 ## Configuration
 
-Default config path: `/etc/nothingdns/nothingdns.yaml`
+Default config path: `config.yaml` in the working directory, else `/etc/nothingdns/nothingdns.yaml`
 
 Override with `--config` flag.
 

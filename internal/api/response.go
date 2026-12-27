@@ -56,7 +56,7 @@ type ClusterInfo struct {
 	NodeID     string `json:"node_id,omitempty"`
 	NodeCount  int    `json:"node_count,omitempty"`
 	AliveCount int    `json:"alive_count,omitempty"`
-	Healthy    bool   `json:"healthy,omitempty"`
+	Healthy    *bool  `json:"healthy,omitempty"` // absent only without a cluster: false must show (F984)
 }
 
 // StatusResponse is returned by GET /api/v1/status.

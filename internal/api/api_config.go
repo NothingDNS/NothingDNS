@@ -394,14 +394,11 @@ func (s *Server) handleConfigCache(w http.ResponseWriter, r *http.Request) {
 	if req.ServeStale != nil {
 		cfg.ServeStale = *req.ServeStale
 	}
-	// The cache's on/off lifecycle is owned by the manager and fixed at
-	// startup — it cannot be toggled at runtime. Reaching this handler means
-	// the cache IS enabled (guarded above), so a request to DISABLE it can't
-	// be honored: reject it with a clear 400 instead of returning 200 while
-	// silently ignoring the change (an operator footgun). Sending the current
-	// value (enabled=true) is accepted as a no-op.
-	if req.Enabled != nil && !*req.Enabled {
-		s.writeError(w, http.StatusBadRequest, "cache cannot be disabled at runtime; set cache.enabled=false in the config file and reload")
+	// cache.enabled is applied from the config file only, at start and on
+	// reload. A request to change it is refused rather than answered 200 and
+	// ignored; sending the current value, as the dashboard does, is accepted.
+	if req.Enabled != nil && *req.Enabled == cfg.Disabled {
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("cache cannot be turned on or off at runtime; set cache.enabled=%v in the config file and reload", *req.Enabled))
 		return
 	}
 

@@ -107,7 +107,7 @@ func NewSecurityManager(cfg *config.Config, logger *util.Logger) (*SecurityManag
 	}
 
 	// Initialize DNS64 synthesizer (RFC 6147)
-	if cfg.DNS64.Enabled {
+	if cfg.DNS64.Enabled || cfg.DNS64.Overridden {
 		var err error
 		mgr.result.DNS64Synth, err = dns64.NewSynthesizer(cfg.DNS64.Prefix, cfg.DNS64.PrefixLen)
 		if err != nil {
@@ -118,7 +118,12 @@ func NewSecurityManager(cfg *config.Config, logger *util.Logger) (*SecurityManag
 					return nil, fmt.Errorf("adding DNS64 exclude network %q: %w", cidr, err)
 				}
 			}
-			logger.Infof("DNS64 enabled with prefix %s/%d", cfg.DNS64.Prefix, cfg.DNS64.PrefixLen)
+			mgr.result.DNS64Synth.SetEnabled(cfg.DNS64.Enabled)
+			if cfg.DNS64.Enabled {
+				logger.Infof("DNS64 enabled with prefix %s/%d", cfg.DNS64.Prefix, cfg.DNS64.PrefixLen)
+			} else {
+				logger.Infof("DNS64 is configured but turned off at runtime (runtime_overrides.json)")
+			}
 		}
 	}
 

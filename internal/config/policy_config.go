@@ -49,6 +49,11 @@ type GeoDNSRule struct {
 
 // DNS64Config holds DNS64/NAT64 configuration.
 type DNS64Config struct {
+	// Overridden is set when a stored runtime override, not the config file,
+	// turned DNS64 off. The synthesizer is then built but left disabled, so
+	// that it can be turned on again at runtime (F980).
+	Overridden bool `yaml:"-" json:"-"`
+
 	Enabled     bool     `yaml:"enabled"`
 	Prefix      string   `yaml:"prefix"`
 	PrefixLen   int      `yaml:"prefix_len"`

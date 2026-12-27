@@ -42,12 +42,14 @@ import (
 
 const (
 	Name                        = "NothingDNS"
+	systemConfigPath            = "/etc/nothingdns/nothingdns.yaml"
+	localConfigPath             = "config.yaml"
 	maxConfigFileSize           = 4 << 20
 	maxDNSSECPrivateKeyFileSize = 64 << 10
 )
 
 var (
-	configPath = flag.String("config", "/etc/nothingdns/nothingdns.yaml", "Path to configuration file")
+	configPath = flag.String("config", systemConfigPath, "Path to configuration file")
 )
 
 type blocklistReloader interface {
@@ -444,7 +446,7 @@ func MainDispatch(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("nothingdns", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	cfgPath := fs.String("config", "config.yaml", "path to configuration file")
+	cfgPath := fs.String("config", "", "path to configuration file")
 	validateCfg := fs.Bool("validate-config", false, "validate config and exit")
 	validateProdFlag := fs.Bool("validate-production-config", false, "validate production config and exit")
 	showHelp := fs.Bool("help", false, "show help")
@@ -453,6 +455,10 @@ func MainDispatch(args []string, stdout, stderr io.Writer) int {
 
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
+	}
+	explicitConfig := *cfgPath != ""
+	if !explicitConfig {
+		*cfgPath = defaultConfigPath(localConfigPath, systemConfigPath)
 	}
 
 	if *validateCfg {
@@ -483,6 +489,17 @@ func MainDispatch(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	// loadConfig falls back to the built-in defaults when the file is missing.
+	// That is for running without any configuration: a file that was asked for
+	// and is not there must not become a server without its zones and ACL (F977).
+	if _, err := os.Stat(*cfgPath); os.IsNotExist(err) {
+		if explicitConfig {
+			fmt.Fprintf(stderr, "Error: loading config: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stderr, "Warning: no configuration file (%s or %s); using the built-in defaults\n", localConfigPath, systemConfigPath)
+	}
+
 	*configPath = *cfgPath
 	if err := run(); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -491,10 +508,22 @@ func MainDispatch(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// defaultConfigPath is the configuration used without -config: config.yaml in
+// the working directory or else the system-wide file, the documented default
+// that was never looked at (F978).
+func defaultConfigPath(local, system string) string {
+	if _, err := os.Stat(local); os.IsNotExist(err) {
+		if _, err := os.Stat(system); err == nil {
+			return system
+		}
+	}
+	return local
+}
+
 // printHelpTo writes the help text to w. Mirrors the CLI behaviour.
 func printHelpTo(w io.Writer) {
 	fmt.Fprintf(w, "Usage: nothingdns [options]\n\nOptions:\n")
-	fmt.Fprintf(w, "  -config string\n        path to configuration file (default \"config.yaml\")\n")
+	fmt.Fprintf(w, "  -config string\n        path to configuration file (default: config.yaml, then /etc/nothingdns/nothingdns.yaml)\n")
 	fmt.Fprintf(w, "  -validate-config\n        validate configuration and exit\n")
 	fmt.Fprintf(w, "  -validate-production-config\n        validate production configuration and exit\n")
 	fmt.Fprintf(w, "  -version\n        print version and exit\n")

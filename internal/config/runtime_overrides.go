@@ -222,6 +222,9 @@ func ApplyRuntimeOverrides(cfg *Config, o *RuntimeOverrides) {
 	}
 
 	if d := o.DNS64; d != nil {
+		if d.Enabled != nil && !*d.Enabled && cfg.DNS64.Enabled {
+			cfg.DNS64.Overridden = true
+		}
 		assignBool(&cfg.DNS64.Enabled, d.Enabled)
 	}
 

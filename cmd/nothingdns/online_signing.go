@@ -25,7 +25,7 @@ func (h *integratedHandler) signerOf(z *zone.Zone) *dnssec.Signer {
 
 // signOnline returns the RRSIGs of rrs, one RRset, made with the keys
 // dnssec.Signer.SignZone uses: every active KSK for the DNSKEY RRset, every
-// active ZSK for other data, or the KSKs when there is no ZSK. One key picked
+// active ZSK for other data; keys of one type only sign both. One key picked
 // from a map signed instead, so while two KSKs are configured for a rollover a
 // validator that knows one of them found the zone Bogus now and then, a zone
 // with a single key was served without signatures, and with two algorithms only
@@ -39,9 +39,9 @@ func (h *integratedHandler) signOnline(signer *dnssec.Signer, rrs []*protocol.Re
 		keys = signer.GetActiveZSKs()
 	}
 	if len(keys) == 0 {
-		keys = signer.GetActiveKSKs()
+		keys = signer.DNSKEYSigningKeys()
 	}
-	inception, expiration := onlineSignatureWindow()
+	inception, expiration := signer.SignatureWindow() // signature_validity (F975)
 	var out []*protocol.ResourceRecord
 	for _, key := range keys {
 		rrsig, err := signer.SignRRSet(rrs, key,

@@ -687,11 +687,10 @@ func (c *Config) validateMetrics() []string {
 func (c *Config) validateDNSSEC() []string {
 	var errors []string
 
-	if !c.DNSSEC.Enabled {
-		return errors
-	}
-
-	// Validate signing configuration
+	// Signing does not depend on dnssec.enabled, which is validation of other
+	// servers' answers: an authoritative-only server signs with it off. Its
+	// settings were not checked then, and "30d" silently meant the default
+	// signature validity (F974).
 	if c.DNSSEC.Signing.Enabled {
 		if len(c.DNSSEC.Signing.Keys) == 0 {
 			errors = append(errors, "dnssec.signing: at least one key must be specified when signing is enabled")

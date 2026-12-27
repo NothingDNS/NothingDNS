@@ -706,23 +706,6 @@ func rrsetsByType(rrs []*protocol.ResourceRecord) [][]*protocol.ResourceRecord {
 	return sets
 }
 
-// onlineSignatureInceptionOffset backdates the inception of signatures made at
-// query time, like Signer.SignZone's default InceptionOffset: an inception of
-// "now" is in the future for a validator whose clock is even a second behind,
-// which rejects the RRSIG ("validity period has not begun"; RFC 6781
-// §4.4.2.2) (F756).
-const onlineSignatureInceptionOffset = time.Hour
-
-// onlineSignatureValidity is how long a signature made at query time lasts.
-const onlineSignatureValidity = 30 * 24 * time.Hour
-
-// onlineSignatureWindow is the inception and expiration of a signature made
-// now at query time.
-func onlineSignatureWindow() (inception, expiration time.Time) {
-	now := time.Now().UTC()
-	return now.Add(-onlineSignatureInceptionOffset), now.Add(onlineSignatureValidity)
-}
-
 func dnssecSignatureUnixTime(t time.Time) uint32 {
 	sec := t.Unix()
 	if sec <= 0 {

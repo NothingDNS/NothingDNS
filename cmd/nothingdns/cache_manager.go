@@ -38,7 +38,11 @@ type CacheManager struct {
 // NewCacheManager creates a new cache manager with the given configuration.
 func NewCacheManager(cfg *config.Config, logger *util.Logger) *CacheManager {
 	dnsCache := cache.New(cacheConfigFromConfig(cfg))
-	logger.Infof("Cache initialized with capacity %d", cfg.Cache.Size)
+	if cfg.Cache.Enabled {
+		logger.Infof("Cache initialized with capacity %d", cfg.Cache.Size)
+	} else {
+		logger.Info("Cache is off (cache.enabled: false)")
+	}
 
 	var memMonitor *memory.Monitor
 	if cfg.MemoryLimitMB > 0 {
@@ -70,6 +74,7 @@ func NewCacheManager(cfg *config.Config, logger *util.Logger) *CacheManager {
 // configuration; used at start and on every reload (F618).
 func cacheConfigFromConfig(cfg *config.Config) cache.Config {
 	return cache.Config{
+		Disabled:          !cfg.Cache.Enabled,
 		Capacity:          cfg.Cache.Size,
 		MinTTL:            time.Duration(cfg.Cache.MinTTL) * time.Second,
 		MaxTTL:            time.Duration(cfg.Cache.MaxTTL) * time.Second,

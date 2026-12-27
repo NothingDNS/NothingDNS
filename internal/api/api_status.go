@@ -56,7 +56,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 				NodeID:     clusterStats.NodeID,
 				NodeCount:  clusterStats.NodeCount,
 				AliveCount: clusterStats.AliveCount,
-				Healthy:    clusterStats.IsHealthy,
+				Healthy:    &clusterStats.IsHealthy,
 			}
 		} else {
 			resp.Cluster = ClusterInfo{Enabled: false}

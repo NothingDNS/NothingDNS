@@ -242,7 +242,11 @@ func TestSignerSignZoneRejectsMalformedRecords(t *testing.T) {
 func TestSignerSignZoneNoKSK(t *testing.T) {
 	s := NewSigner("example.com.", DefaultSignerConfig())
 
-	// Add only ZSK
+	// A KSK that is published but not active yet (a rollover state) and a ZSK.
+	// Without any KSK the ZSK signs everything: TestSignZoneWithOneKeyRole.
+	ksk, _ := s.GenerateKeyPair(protocol.AlgorithmECDSAP256SHA256, true)
+	ksk.State, ksk.Timing = KeyStatePublished, &KeyTiming{}
+	s.AddKey(ksk)
 	zsk, _ := s.GenerateKeyPair(protocol.AlgorithmECDSAP256SHA256, false)
 	s.AddKey(zsk)
 
@@ -260,7 +264,7 @@ func TestSignerSignZoneNoKSK(t *testing.T) {
 
 	_, err := s.SignZone(records)
 	if err == nil {
-		t.Error("Expected error when signing with no KSK")
+		t.Error("Expected error when signing with no active KSK")
 	}
 }
 

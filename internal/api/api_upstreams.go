@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,17 +124,23 @@ func (s *Server) handleUpstreams(w http.ResponseWriter, r *http.Request) {
 			// removing a server that was added by hostname would fail with
 			// "not found" because the pool stores the pinned IP, not the
 			// raw input.
-			pinnedAddr, err := validateAndPinUpstream(req.Server)
-			if err != nil {
-				s.writeError(w, http.StatusBadRequest, sanitizeError(err, "Invalid upstream address"))
-				return
-			}
 			s.runtimeMu.RLock()
 			upstreamClient := s.upstreamClient
 			s.runtimeMu.RUnlock()
 			if upstreamClient == nil {
 				s.writeError(w, http.StatusServiceUnavailable, "Upstream client not configured")
 				return
+			}
+			// An address in the pool as given needs neither: servers from
+			// the config file may be private, or host names, and the check
+			// made for "add" refused to remove them (F982).
+			pinnedAddr := req.Server
+			if !slices.ContainsFunc(upstreamClient.Servers(), func(srv *upstream.Server) bool { return srv.Address == req.Server }) {
+				var err error
+				if pinnedAddr, err = validateAndPinUpstream(req.Server); err != nil {
+					s.writeError(w, http.StatusBadRequest, sanitizeError(err, "Invalid upstream address"))
+					return
+				}
 			}
 			if err := upstreamClient.RemoveServer(pinnedAddr); err != nil {
 				s.writeError(w, http.StatusNotFound, sanitizeError(err, "Not found"))

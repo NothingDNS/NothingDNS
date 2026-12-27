@@ -300,7 +300,7 @@ dnssec:
     # Signature validity (Go duration: s/m/h only, no "d" unit; 168h = 7 days)
     signature_validity: 168h
 
-    # Signing keys
+    # Signing keys (a KSK and a ZSK, or a single key for both)
     keys:
       # - private_key: /etc/nothingdns/dnssec/Kexample.com.+013+12345.private
       #   type: zsk

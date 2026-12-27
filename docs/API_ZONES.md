@@ -92,7 +92,7 @@ every record or SOA change.
 zone, the four record operations and SOA edits are proposed through Raft and applied on
 every node before the API answers. A node that is not the leader answers
 `421 {"error":"not the Raft leader; retry against <leader>"}`; other replication
-failures return `503`. `ptr-bulk` is applied locally and is not replicated.
+failures return `503`. `ptr-bulk` proposes each of its records the same way.
 
 ---
 

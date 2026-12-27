@@ -65,7 +65,9 @@ type SignerConfig struct {
 	NSEC3Salt         []byte
 	NSEC3OptOut       bool // RFC 5155 Section 6 - opt-out for unsigned delegations
 	SignatureValidity time.Duration
-	InceptionOffset   time.Duration
+	// InceptionOffset backdates the inception: one of "now" is in the future
+	// for a validator whose clock is a second behind (RFC 6781 §4.4.2.2, F756).
+	InceptionOffset time.Duration
 }
 
 // DefaultSignerConfig returns recommended signing settings.
@@ -191,6 +193,25 @@ func (s *Signer) GetActiveZSKs() []*SigningKey {
 		}
 	}
 	return result
+}
+
+// DNSKEYSigningKeys returns the keys that sign the DNSKEY RRset: the active
+// KSKs or, in a zone configured without any KSK, the active ZSKs. The SEP flag
+// is only a hint (RFC 4034 §2.1.1) and the DNSKEY RRset must be signed by a key
+// of the zone (RFC 4035 §2.2), so keys without the flag serve as both (F973).
+// KSKs that exist but are not active are not replaced: that is a rollover state.
+func (s *Signer) DNSKEYSigningKeys() []*SigningKey {
+	if len(s.GetKSKs()) == 0 {
+		return s.GetActiveZSKs()
+	}
+	return s.GetActiveKSKs()
+}
+
+// SignatureWindow returns the inception and expiration of a signature made now,
+// from the signer's configured offset and validity.
+func (s *Signer) SignatureWindow() (inception, expiration time.Time) {
+	now := time.Now()
+	return now.Add(-s.config.InceptionOffset), now.Add(s.config.SignatureValidity)
 }
 
 // isActive returns true if a key is in Active state or has no timing
@@ -424,7 +445,7 @@ func (s *Signer) SignZone(records []*protocol.ResourceRecord) ([]*protocol.Resou
 	// as Bogus. GetActiveKSKs() filters by state, with the same
 	// "no timing = always active" backward-compat behaviour for zones
 	// that don't use the rollover scheduler.
-	ksks := s.GetActiveKSKs()
+	ksks := s.DNSKEYSigningKeys()
 	if len(ksks) == 0 {
 		return nil, fmt.Errorf("no active KSK available for signing DNSKEY")
 	}

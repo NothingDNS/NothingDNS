@@ -7,8 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+Run `nothingdns -validate-config` before upgrading; these are now errors instead of being ignored:
+
+- an `acl` rule with `networks:` or `types:` present but empty (see the first entry below)
+- `-config` naming a file that does not exist
+- an invalid `dnssec.signing` section while `dnssec.enabled` is `false`, for example `signature_validity: 30d` (write `720h`)
+
+`cache.enabled: false` now really turns the cache off, and `dnssec.signing.signature_validity` now also applies to answers.
+
 ### Fixed
 
+- **An ACL rule could match every client**: `networks: 10.0.0.0/8` or `types: A`, written as one value instead of a list, was dropped without a message, and a rule without networks matches everyone. An `allow` rule meant for one network then let all clients in, and a `deny` rule locked all of them out. One value is now read as a list of one, and an empty `networks:` or `types:` is refused.
+- **A missing configuration file started a server without its settings**: with `-config` naming a file that is not there, the server started on the built-in defaults, with no zones and no ACL, and did not say so. It now refuses to start. Without `-config`, the documented `/etc/nothingdns/nothingdns.yaml` is now used when there is no `config.yaml` in the working directory.
+- **`server.http` without `bind` listened on a random port**: the documented default `:8080` is now used.
+- **Online signing with only a ZSK, or a key without `type`**: the `DNSKEY` records were served unsigned, and validating resolvers rejected the whole zone. Such a key now signs everything, and `dnsctl dnssec sign-zone` accepts it too.
+- **`dnssec.signing.signature_validity` had no effect on answers**: signatures made at query time were always valid for 30 days; only transferred zones used the setting.
+- **`dnssec.signing` was not checked while `dnssec.enabled` is `false`**: a bad `signature_validity` was silently replaced by the default.
+- **DNS64 turned off through the API could not be turned on again after a restart or reload**: the answer said to set it in the config file, where it already was.
+- **Private and host-name upstreams from the config file could not be removed** through the API or the dashboard.
+- **`cache.enabled: false` had no effect.**
+- **`GET /api/v1/status` left out `healthy` when the cluster is unhealthy**, so `dnsctl server status` showed nothing in exactly that case.
+- **`rrl.rate_limit` and `rrl.max_table_size` were reported as unknown keys** although they are applied.
 - **Zones that carry their own signatures broke when `dnssec.signing` was on**: with online signing enabled for other zones, a zone signed with `dnsctl dnssec sign-zone` (or signed elsewhere) was signed again with the server's keys, which its `DNSKEY` records do not name. Validating resolvers rejected every answer. Such a zone is now served and transferred with its own signatures.
 - **`DNSKEY` records in a zone file broke online signing**: if the zone file contained `DNSKEY` records, even those of the configured keys, they were served alone and signed with the wrong key, and validating resolvers rejected the whole zone. They are now published together with the configured keys and signed with the KSK.
 - **Online signing with more or fewer keys than one KSK and one ZSK**: with two KSKs configured for a rollover, only one of them, picked at random, signed the `DNSKEY` records, so resolvers failed now and then while the parent's `DS` names just one. With two ZSKs, or two algorithms, only one signed the data. With a single KSK and no ZSK the data was not signed at all. Every configured key now signs, and a single KSK signs everything, as in `dnsctl dnssec sign-zone` and signed transfers. Answers grow by one signature per record set while two ZSKs are configured.

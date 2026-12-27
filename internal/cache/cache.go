@@ -293,6 +293,7 @@ func (c *Cache) setClockForTest(clock cacheClock) {
 
 // Config holds cache configuration.
 type Config struct {
+	Disabled          bool // cache.enabled: false; nothing is stored (F983)
 	Capacity          int
 	MinTTL            time.Duration
 	MaxTTL            time.Duration
@@ -658,6 +659,9 @@ func (c *Cache) boundedTTL(ttl uint32) time.Duration {
 // before the shard lock is taken, so callers may keep using (and mutating)
 // their copy after Set returns.
 func (c *Cache) Set(key string, msg *protocol.Message, ttl uint32) {
+	if c.config().Disabled {
+		return
+	}
 	msg = msg.Copy() // copy outside the shard lock
 
 	c.insertMu.Lock()
@@ -678,7 +682,7 @@ func (c *Cache) Set(key string, msg *protocol.Message, ttl uint32) {
 // stops being reachable as soon as the zone changes, and only zone data can
 // rebuild it. ttl bounds the entry's lifetime; a zero ttl is not cached.
 func (c *Cache) SetAuthoritative(key string, msg *protocol.Message, ttl uint32) {
-	if ttl == 0 || msg == nil {
+	if ttl == 0 || msg == nil || c.config().Disabled {
 		return
 	}
 	msg = msg.Copy()
@@ -776,6 +780,9 @@ func (c *Cache) SetNegativeMessage(key string, rcode uint8, msg *protocol.Messag
 }
 
 func (c *Cache) setNegativeEntry(key, name string, rcode uint8, msg *protocol.Message, ttl time.Duration) {
+	if c.config().Disabled {
+		return
+	}
 	// Apply min/max TTL constraints to negative TTL.
 	// maxTTL == 0 means "no upper bound" — only clamp when a positive ceiling
 	// has been configured (otherwise zero-clamp expires the entry immediately).
@@ -1252,6 +1259,10 @@ func (c *Cache) UpdateConfig(cfg Config) {
 	c.cfg.Store(&next)
 	c.cfgMu.Unlock()
 
+	if cfg.Disabled {
+		c.Flush()
+		return
+	}
 	perShard := perShardCapacity(cfg.Capacity)
 	for i := range c.shards {
 		s := &c.shards[i]
@@ -1271,6 +1282,9 @@ func (c *Cache) UpdateConfig(cfg Config) {
 }
 
 // config returns the current immutable configuration snapshot.
+// Disabled reports whether the cache stores nothing (cache.enabled: false).
+func (c *Cache) Disabled() bool { return c.config().Disabled }
+
 func (c *Cache) config() *Config {
 	return c.cfg.Load()
 }
@@ -1291,6 +1305,9 @@ func (c *Cache) OnPrefetchCompleteIfCurrent(key string, expected *Entry, msg *pr
 }
 
 func (c *Cache) onPrefetchComplete(key string, expected *Entry, msg *protocol.Message, ttl uint32) bool {
+	if c.config().Disabled {
+		return false
+	}
 	msg = msg.Copy() // setInternal takes ownership; copy outside the shard lock
 
 	c.insertMu.Lock()
@@ -1437,6 +1454,9 @@ func (c *Cache) Save() []CacheEntryJSON {
 // Only non-expired entries are restored. Entries that have already
 // expired are skipped. The cache is not cleared before loading.
 func (c *Cache) Load(entries []CacheEntryJSON) (restored int) {
+	if c.config().Disabled {
+		return 0
+	}
 	now := time.Now()
 	for _, e := range entries {
 		// Skip expired entries

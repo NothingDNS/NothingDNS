@@ -272,7 +272,10 @@ func unmarshalServer(node *Node, cfg *ServerConfig) error {
 
 	if httpNode := node.Get("http"); httpNode != nil {
 		cfg.HTTP.Enabled = getBool(httpNode, "enabled", cfg.HTTP.Enabled)
-		cfg.HTTP.Bind = httpNode.GetString("bind")
+		// For an empty address the listener takes a random port (F979).
+		if cfg.HTTP.Bind = httpNode.GetString("bind"); cfg.HTTP.Bind == "" {
+			cfg.HTTP.Bind = ":8080"
+		}
 		cfg.HTTP.TLSCertFile = httpNode.GetString("tls_cert_file")
 		cfg.HTTP.TLSKeyFile = httpNode.GetString("tls_key_file")
 		cfg.HTTP.TrustedProxies = getStringSlice(httpNode, "trusted_proxies", cfg.HTTP.TrustedProxies)

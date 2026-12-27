@@ -103,7 +103,11 @@ services:
 
 ### Configuration File Not Found
 
-**Problem**: `open /etc/nothingdns/nothingdns.yaml: no such file or directory`
+**Problem**: `Error: loading config: stat /etc/nothingdns/nothingdns.yaml: no such file or directory`
+
+A file named with `-config` must exist. Without the flag the server uses
+`config.yaml` in the working directory, else `/etc/nothingdns/nothingdns.yaml`,
+else the built-in defaults with a warning.
 
 **Solution**:
 ```bash

@@ -550,8 +550,8 @@ the data:
   (RFC 1995 §4); an up-to-date IXFR is still the lone SOA. This holds over
   TCP, DoT and the XoT listener (`server.xot`, RFC 9103) alike. A ZONEMD
   record in the stream is recomputed over the signed zone (RFC 8976 §3.5).
-- The transferred signatures are valid for `dnssec.signing.signature_validity`
-  (default 30 days) and a secondary only transfers again when the serial
+- The transferred signatures, like those made at query time, are valid for
+  `dnssec.signing.signature_validity` (default 30 days), and a secondary only transfers again when the serial
   changes: change the zone, or bump the serial with `PUT /zones/{zone}/soa`
   (`dnsctl zone soa`), well before they expire.
 
@@ -1310,10 +1310,10 @@ untouched. Queries are not interrupted.
 | Applied by SIGHUP | Restart required |
 |---|---|
 | `zones` (files added, changed, removed), `views` | listeners: addresses/ports/workers, `server.tls.enabled`, `server.quic.*`, `server.xot.*` (except certificate contents), all of `server.http.*` (auth token, users, CORS origins, DoH/DoWS/ODoH endpoints) |
-| `upstream` (client and load balancer rebuilt, incl. anycast `topology.*`, and `resolution.timeout`) | `cache.enabled` (the cache always exists) |
+| `upstream` (client and load balancer rebuilt, incl. anycast `topology.*`, and `resolution.timeout`) | |
 | the iterative resolver, rebuilt and swapped atomically: `resolution.recursive` (true→false stops iterative resolution at once, false→true starts it), `root_hints`, `max_depth`, `timeout`, `edns0_buffer_size`, `qname_minimization`, `use_0x20`, and the DO bit from `dnssec.enabled`; in-flight queries finish on the old instance | `logging.output`, `logging.query_log`, `logging.query_log_file` |
 | `resolution.authoritative_only` (read per request) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (a zone's signer is built when the zone or view zone is added, at start or by a reload, and kept until restart) |
-| `cache.size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (applied to the running cache; its contents are kept) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
+| `cache.enabled`, `size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (applied to the running cache; its contents are kept) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
 | `logging.level`, `logging.format` | `idna.check_joiner`, `upstream.failover_timeout` (deprecated, no effect) |
 | `idna.enabled`, `use_std3_rules`, `allow_unassigned`, `check_bidi` | |
 | `dnssec.enabled`, `trust_anchor`, `ignore_time`, `require_dnssec` (validator rebuilt), `dnssec.signing.nsec3` (read per request) | |
@@ -1496,8 +1496,9 @@ The image has no shell or `wget`; its health check is `dnsctl server health`.
 For a Raft cluster, give each node a `cluster:` section as in §10.2 (the same
 `peers` list on every node, a distinct `node_id` and a shared
 `encryption_key`) and its own data directory. `deploy/config-node{1,2,3}.yaml`
-are example node configs. Production multi-node deployments use the Helm chart
-in `deploy/helm/nothingdns` or the manifests in `deploy/k8s`. Cluster settings
+are example node configs. On Kubernetes, install the Helm chart in
+`deploy/helm/nothingdns` once per node; the manifests in `deploy/k8s` run a
+single server. Cluster settings
 are not read from environment variables (§12.3); put them in the config file.
 
 ### 16.4 Systemd Service

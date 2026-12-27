@@ -223,6 +223,8 @@ func TestOnlineSigningKeys(t *testing.T) {
 		{"ZSK rollover", []config.KeyConfig{key(p256, "ksk"), key(p256, "zsk"), key(p256, "zsk")}},
 		{"algorithm rollover", []config.KeyConfig{key(p256, "ksk"), key(p256, "zsk"), key(edwards, "ksk"), key(edwards, "zsk")}},
 		{"single key", []config.KeyConfig{key(p256, "ksk")}},
+		{"ZSK only", []config.KeyConfig{key(p256, "zsk")}}, // F973
+		{"type omitted", []config.KeyConfig{key(p256, "")}},
 	} {
 		h := signerSyncHandler(t)
 		h.config.DNSSEC.Signing.Keys = c.keys
@@ -237,6 +239,9 @@ func TestOnlineSigningKeys(t *testing.T) {
 		}
 		if len(zsks) == 0 {
 			zsks = ksks
+		}
+		if len(ksks) == 0 {
+			ksks = zsks
 		}
 		slices.Sort(ksks)
 		slices.Sort(zsks)
@@ -266,7 +271,10 @@ func TestOnlineSigningKeys(t *testing.T) {
 		if t.Failed() {
 			continue
 		}
-		for _, ksk := range signer.GetKSKs() { // whichever the parent's DS names
+		for _, ksk := range signer.GetKeys() { // whichever the parent's DS names
+			if !slices.Contains(ksks, ksk.KeyTag) {
+				continue
+			}
 			onlineSigningValidate(t, c.name, h, ksk)
 		}
 	}
@@ -375,4 +383,57 @@ func TestZoneChangesWithSigningOn(t *testing.T) {
 		}
 	}
 	onlineSigningValidate(t, "after the changes", h, signerSyncSigner(h, onlineSigningOrigin).GetKSKs()[0])
+}
+
+// dnssec.signing.signature_validity sets how long signatures made at query time
+// are valid too, not only transferred ones (F975).
+func TestOnlineSignatureValidity(t *testing.T) {
+	for setting, want := range map[string]time.Duration{"": 30 * 24 * time.Hour, "168h": 168 * time.Hour, "2m": 2 * time.Minute} {
+		h := signerSyncHandler(t)
+		h.config.DNSSEC.Signing.SignatureValidity = setting
+		onlineSigningServe(h, onlineSigningZone(t, ""))
+		for _, q := range []struct {
+			name  string
+			qtype uint16
+		}{{"www." + onlineSigningOrigin, protocol.TypeA}, {"nx." + onlineSigningOrigin, protocol.TypeA}, {onlineSigningOrigin, protocol.TypeDNSKEY}} {
+			m := dnssecRegAsk(t, h, q.name, q.qtype)
+			n := 0
+			for _, rr := range append(slices.Clone(m.Answers), m.Authorities...) {
+				if sig, ok := rr.Data.(*protocol.RDataRRSIG); ok {
+					n++
+					if got := time.Until(time.Unix(int64(sig.Expiration), 0)); got > want || got < want-time.Minute {
+						t.Errorf("signature_validity %q: %s %s signature valid for\n EXPECTED %v\n ACTUAL   %v", setting, q.name, typeToString(q.qtype), want, got.Round(time.Second))
+					}
+				}
+			}
+			if n == 0 {
+				t.Errorf("%s: no signature", q.name)
+			}
+		}
+	}
+}
+
+// A cached answer is dropped before its signatures expire (F975).
+func TestCachedAnswerDoesNotOutliveSignature(t *testing.T) {
+	for validity, wantMax := range map[time.Duration]uint32{24 * time.Hour: 300, 2 * time.Minute: 60} {
+		h := signerSyncHandler(t)
+		z := onlineSigningZone(t, "")
+		name, err := protocol.ParseName("www." + onlineSigningOrigin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := authoritativeCachePrefix(z) + "k"
+		h.cacheAuthoritative(z, key, &protocol.Message{Answers: []*protocol.ResourceRecord{
+			{Name: name, Type: protocol.TypeA, Class: protocol.ClassIN, TTL: 300, Data: &protocol.RDataA{}},
+			{Name: name, Type: protocol.TypeRRSIG, Class: protocol.ClassIN, TTL: 300, Data: &protocol.RDataRRSIG{
+				TypeCovered: protocol.TypeA, SignerName: name, Expiration: uint32(time.Now().Add(validity).Unix())}},
+		}})
+		e := h.cache.Get(key)
+		if e == nil {
+			t.Fatalf("validity %v: answer not cached", validity)
+		}
+		if left := time.Until(e.ExpireTime); left > time.Duration(wantMax)*time.Second+time.Second || left < 30*time.Second {
+			t.Errorf("validity %v: cached for %v, want at most %d s", validity, left.Round(time.Second), wantMax)
+		}
+	}
 }

@@ -53,10 +53,10 @@ eder ve çalışan durum değişmez.
 | SIGHUP ile uygulanır | Yeniden başlatma gerekir |
 |---|---|
 | `zones` (eklenen/değişen/kaldırılan dosyalar), `views` | dinleyiciler: adres/port/worker'lar, `server.tls.enabled`, `server.quic.*`, `server.xot.*` (sertifika içeriği hariç), `server.http.*` (auth token/kullanıcılar, CORS, DoH/DoWS/ODoH uç noktaları dahil) |
-| `upstream` (istemci ve load balancer yeniden kurulur), `resolution.timeout` dahil | `cache.enabled` (cache her zaman kurulur) |
+| `upstream` (istemci ve load balancer yeniden kurulur), `resolution.timeout` dahil | |
 | iteratif resolver yeniden kurulur: `resolution.recursive` (true→false iteratif çözümlemeyi hemen durdurur, false→true başlatır), `root_hints`, `max_depth`, `timeout`, `edns0_buffer_size`, `qname_minimization`, `use_0x20` ve `dnssec.enabled`'a bağlı DO biti; uçuştaki sorgular eski resolver'da tamamlanır | `logging.output`, `logging.query_log`, `logging.query_log_file` |
 | `resolution.authoritative_only` (her istekte okunur) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (zone imzalayıcıları başlangıçta kurulur) |
-| `cache.size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (çalışan cache'e uygulanır; içerik korunur) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
+| `cache.enabled`, `size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (çalışan cache'e uygulanır; içerik korunur) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
 | `logging.level`, `logging.format` | `idna.check_joiner`, `upstream.failover_timeout` (etkisiz, kullanımdan kaldırıldı) |
 | `idna.enabled`, `use_std3_rules`, `allow_unassigned`, `check_bidi` | |
 | `dnssec.enabled`, `trust_anchor`, `ignore_time`, `require_dnssec` (validator yeniden kurulur), `dnssec.signing.nsec3` (her istekte okunur) | |
@@ -163,7 +163,7 @@ LRU cache ayarları.
 
 | Alan | Tip | Varsayılan | Hot-reload | Açıklama |
 |---|---|---|---|---|
-| `enabled` | bool | `true` | hayır | Cache'i etkinleştir |
+| `enabled` | bool | `true` | evet (yalnızca dosyadan) | `false`: hiçbir cevap saklanmaz, eldekiler silinir |
 | `size` | int | `10000` | evet (çalışan cache'e uygulanır; `PUT /api/v1/config/cache` ile de canlı) | Maksimum giriş sayısı |
 | `default_ttl` | int (s) | `300` | evet (çalışan cache'e uygulanır; `PUT /api/v1/config/cache` ile de canlı) | Varsayılan TTL |
 | `max_ttl` | int (s) | `86400` | evet (çalışan cache'e uygulanır; `PUT /api/v1/config/cache` ile de canlı) | TTL üst sınır |
@@ -222,8 +222,8 @@ yeniden başlatma gerekir.
 | `ignore_time` | bool | `false` | evet | İmza geçerlilik zamanını ignore et (test için) |
 | `require_dnssec` | bool | `false` | evet | DNSSEC zorunlu — imzasız cevaplar SERVFAIL |
 | `signing.enabled` | bool | `false` | hayır (bir zone'un imzalayıcısı, zone başlangıçta ya da reload ile eklendiğinde kurulur ve yeniden başlatmaya kadar değişmez) | Yetkili zone'ları (yalnızca bir view'da tanımlı olanlar dahil) imzala; kendi imzalarını taşıyan zone'lar oldukları gibi sunulur; `dnssec.enabled` (doğrulama) kapalıyken de çalışır |
-| `signing.signature_validity` | duration | `720h` | hayır | İmza geçerlilik süresi |
-| `signing.keys` | []object | — | hayır | KSK/ZSK key tanımları (`private_key`, `type`, `algorithm`). Tüm KSK'lar DNSKEY kümesini, tüm ZSK'lar diğer verileri imzalar; ZSK yoksa verileri de KSK imzalar |
+| `signing.signature_validity` | duration | `720h` | hayır | İmza geçerlilik süresi (sorgu anındaki ve aktarılan imzalar) |
+| `signing.keys` | []object | — | hayır | KSK/ZSK key tanımları (`private_key`, `type`, `algorithm`). Tüm KSK'lar DNSKEY kümesini, tüm ZSK'lar diğer verileri imzalar; ZSK yoksa verileri de KSK, KSK yoksa DNSKEY kümesini de ZSK imzalar |
 | `signing.nsec3.iterations` | int | `0` | evet | NSEC3 iteration sayısı; en fazla 150 (daha büyük değerler doğrulamada reddedilir, RFC 9276), önerilen 0 |
 | `signing.nsec3.salt` | string | "" | evet | NSEC3 salt (hex) |
 | `signing.nsec3.opt_out` | bool | `false` | evet | NSEC3 opt-out: imzasız (DS'siz) delegasyonlar zincirden çıkarılır. RFC 9276 küçük zone'lar için önermez: doğrulayıcılar opt-out aralığındaki wildcard cevaplarını güvensiz (insecure) sayar |
@@ -341,7 +341,7 @@ acl:
 ```
 
 - `action` küçük harfle yazılmalıdır: `allow`, `deny` veya `redirect` (`Deny` hata verir). `redirect` için `redirect:` alanında bir alan adı zorunludur (yanıt bu ada CNAME'dir).
-- `networks`: CIDR veya tek IP.
+- `networks`: CIDR veya tek IP; liste ya da tek değer. Alan hiç yazılmazsa kural **her istemciyle** eşleşir; yazılıp boş bırakılması yükleme hatasıdır (`types` için de aynı).
 - `types` (büyük/küçük harf duyarsız) yalnızca şu adları kabul eder; diğerleri (`TYPE123` gibi sayısal biçim, `DLV`, `TKEY` …) yüklemeyi başarısız kılar:
 
   | Grup | Tipler |

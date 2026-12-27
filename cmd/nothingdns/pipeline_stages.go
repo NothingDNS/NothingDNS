@@ -291,7 +291,7 @@ func cacheStage(h *integratedHandler) Stage {
 // nsecCacheStage checks RFC 8198 aggressive NSEC cache before upstream.
 func nsecCacheStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.nsecCache != nil && recursionAllowedFor(q.currentWriter) {
+		if h.nsecCache != nil && recursionAllowedFor(q.currentWriter) && !(h.cache != nil && h.cache.Disabled()) {
 			if synthResp := h.nsecCache.Lookup(q.qname, q.qtype); synthResp != nil {
 				h.logger.Debugf("NSEC cache hit for %s (aggressive negative)", q.qname)
 				reply(q.currentWriter, q.msg, synthResp)

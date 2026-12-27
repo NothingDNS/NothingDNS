@@ -3198,7 +3198,7 @@ const OpenAPISpec = `{
         ],
         "summary": "Delete a zone",
         "x-required-role": "operator",
-        "description": "Requires the operator role. Also deletes the zone file the zone was loaded from (or written to), and its persisted copy.",
+        "description": "Requires the operator role. Also deletes its persisted copy, and its zone file when that is inside zone_dir; a file listed under zones in the config is kept.",
         "parameters": [
           {
             "name": "zone",
@@ -4290,7 +4290,7 @@ const OpenAPISpec = `{
         ],
         "summary": "Effective configuration (secrets redacted)",
         "x-required-role": "operator",
-        "description": "Requires the operator role. Go field names (PascalCase) plus Version. Reflects the loaded config file, not runtime API changes.",
+        "description": "Requires the operator role. Go field names (PascalCase) plus Version. The config file with the runtime changes made through the API applied.",
         "responses": {
           "200": {
             "description": "Configuration",
@@ -6590,7 +6590,7 @@ const OpenAPISpec = `{
         ],
         "summary": "Last 100 query events",
         "x-required-role": "operator",
-        "description": "Requires the operator role. Client IPs are not masked.",
+        "description": "Requires the operator role. Client IPs are masked for roles other than admin.",
         "responses": {
           "200": {
             "description": "Events",

@@ -728,7 +728,7 @@ subdomains are kept. The response reports the count:
 {"message":"Flushed 3 cache entries for www.example.com"}
 ```
 
-`503` when the cache is disabled. To change cache sizing and TTLs, see
+With `cache.enabled: false` the cache is empty and there is nothing to flush. To change cache sizing and TTLs, see
 [PUT /api/v1/config/cache](#put-apiv1configcache).
 
 ---
@@ -846,7 +846,7 @@ field. `500` when the overrides file cannot be written (nothing changes).
 
 Role: admin. Adjusts the per-client query token bucket built from the `rrl`
 config section (`rrl.enabled`, `rrl.rate`, `rrl.burst`, `rrl.max_buckets`). The
-separate response-side RRL is not changed. Persisted.
+response-side RRL follows the same values. Persisted.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -870,8 +870,8 @@ curl -s -X PUT http://127.0.0.1:8080/api/v1/config/rrl \
 `400 {"error":"max_buckets must be at least 1"}` for a non-positive bucket cap,
 or `400` for a merged value the config loader would reject. `500` when the
 overrides file cannot be written (the live limiter is left unchanged).
-`503 {"error":"Rate limiter not available"}` when `rrl.enabled` was false at
-start or at the last reload. A `rate` or `burst` of 0 is ignored by the live
+The limiter exists also while `rrl.enabled` is false, so it can be turned on
+here. A `rate` or `burst` of 0 is ignored by the live
 limiter and is not persisted either.
 
 ### PUT /api/v1/config/cache
@@ -903,7 +903,7 @@ curl -s -X PUT http://127.0.0.1:8080/api/v1/config/cache \
 | Status | Body |
 |---|---|
 | 400 | `size must be at least 1`, `<field> cannot be negative`, `<field> is too large` |
-| 400 | `cache cannot be disabled at runtime; set cache.enabled=false in the config file and reload` |
+| 400 | `cache cannot be turned on or off at runtime; set cache.enabled=... in the config file and reload` (sending the current value is accepted) |
 | 400 | the loader's validation error, e.g. `min_ttl (90000) cannot be greater than max_ttl (86400)` — the merged TTLs must stay consistent (`min_ttl` <= `max_ttl` <= 86400) |
 | 500 | `Failed to save runtime overrides` (the live cache is left unchanged) |
 | 503 | `Cache not available` |
@@ -968,8 +968,9 @@ curl -s -X PUT http://127.0.0.1:8080/api/v1/config/dns64 \
 | 400 | `dns64 not configured at startup; set dns64 in the config file and reload` |
 | 500 | `Failed to save runtime overrides` (the live setting is rolled back) |
 
-The second error means no synthesizer exists, because there is no prefix to
-synthesize from — the prefix is read at start-up and cannot be set at runtime.
+The second error means that `dns64` is not enabled in the config file, so there
+is no prefix to synthesize from. DNS64 that was turned off here can be turned on
+again, also after a restart — the prefix is read at start-up and cannot be set at runtime.
 
 ### PUT /api/v1/config/cookie
 
@@ -1070,7 +1071,7 @@ Role: admin. Replaces the whole rule list.
 |---|---|---|---|
 | `rules` | array | yes | `[]` removes all rules (everyone may query). A missing or `null` `rules` (for example a typo such as `"rule"`) is refused with `400` instead of clearing the ACL. |
 | `rules[].name` | string | recommended | Used in error messages |
-| `rules[].networks` | string[] | yes | CIDR notation only; a bare IP such as `10.0.0.1` is rejected, use `10.0.0.1/32` |
+| `rules[].networks` | string[] | yes | CIDR notation or a single IP address |
 | `rules[].action` | string | yes | `allow`, `deny` or `redirect` (case-insensitive) |
 | `rules[].types` | string[] | no | Query types such as `A`, `AAAA`, `TXT`. Omit to match every type. `ANY` matches only literal ANY (QTYPE 255) queries. |
 | `rules[].redirect` | string | with `redirect` | Redirect target |
@@ -1444,7 +1445,7 @@ with `400` and nothing changes.
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `action` | string | yes | `add` or `remove` |
-| `server` | string | yes | `host:port` (IPv6 as `[addr]:port`). On `add`, the port is required and must be 1-65535, private and internal addresses are rejected, and a host name must resolve only to public IPs and is replaced by the first resolved IP. |
+| `server` | string | yes | `host:port` (IPv6 as `[addr]:port`). On `add`, the port is required and must be 1-65535, private and internal addresses are rejected, and a host name must resolve only to public IPs and is replaced by the first resolved IP. On `remove`, an address listed by `GET /api/v1/upstreams` is accepted as shown, private addresses and host names from the config file included. |
 
 ```bash
 curl -s -X PUT http://127.0.0.1:8080/api/v1/upstreams \

@@ -389,11 +389,11 @@ func unmarshalToConfig(node *Node, cfg *Config) error {
 		rule.Name = ruleNode.GetString("name")
 		rule.Action = ruleNode.GetString("action")
 		rule.Redirect = ruleNode.GetString("redirect")
-		if networksNode := ruleNode.Get("networks"); networksNode != nil && networksNode.Type == NodeSequence {
-			rule.Networks = networksNode.getStringSlice()
+		if rule.Networks, err = aclMatchList(ruleNode, "networks"); err != nil {
+			return fmt.Errorf("acl[%d]: %w", len(cfg.ACL), err)
 		}
-		if typesNode := ruleNode.Get("types"); typesNode != nil && typesNode.Type == NodeSequence {
-			rule.Types = typesNode.getStringSlice()
+		if rule.Types, err = aclMatchList(ruleNode, "types"); err != nil {
+			return fmt.Errorf("acl[%d]: %w", len(cfg.ACL), err)
 		}
 		cfg.ACL = append(cfg.ACL, rule)
 	}
@@ -701,6 +701,25 @@ func checkBoolValues(node *Node, t reflect.Type, path string) error {
 		}
 	}
 	return nil
+}
+
+// aclMatchList reads networks or types of an ACL rule. A rule without the key
+// matches every client or type, so a value that is present but unusable must
+// not read as absent: "networks: 10.0.0.0/8" used to be dropped, and the allow
+// rule then admitted everyone (F976). One value is a list of one, as elsewhere.
+func aclMatchList(rule *Node, key string) ([]string, error) {
+	child := rule.Get(key)
+	if child == nil {
+		return nil, nil
+	}
+	if child.Type == NodeMapping {
+		return nil, fmt.Errorf("%s: expected a list, got a mapping", key)
+	}
+	list := getStringSlice(rule, key, nil)
+	if len(list) == 0 || (len(list) == 1 && strings.TrimSpace(list[0]) == "") {
+		return nil, fmt.Errorf("%s: empty; give at least one value, or remove the key to match all", key)
+	}
+	return list, nil
 }
 
 func getString(node *Node, key string, defaultValue string) string {

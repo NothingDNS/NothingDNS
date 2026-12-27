@@ -78,6 +78,10 @@ func walkUnknownKeys(node *Node, path string, t reflect.Type) {
 			if path == "geodns.rules" && isGeoRegionKey(key) {
 				continue
 			}
+			// Older names unmarshalRRL still applies (F986).
+			if path == "rrl" && (key == "rate_limit" || key == "max_table_size") {
+				continue
+			}
 			util.Warnf("config: unknown key %q in section %q — ignored (typo?)", key, path)
 			continue
 		}

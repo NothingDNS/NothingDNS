@@ -400,6 +400,17 @@ func (h *integratedHandler) cacheAuthoritative(z *zone.Zone, key string, resp *p
 	} else if negTTL, ok := negativeCacheTTL(resp); ok {
 		ttl = negTTL
 	}
+	// A cached answer must not outlive its signatures: with a short
+	// signature_validity a record's TTL can be the longer of the two (F975).
+	for _, section := range [][]*protocol.ResourceRecord{resp.Answers, resp.Authorities} {
+		for _, rr := range section {
+			if sig, ok := rr.Data.(*protocol.RDataRRSIG); ok {
+				if left := int64(sig.Expiration) - time.Now().Unix(); left > 0 && left/2 < int64(ttl) {
+					ttl = uint32(left / 2)
+				}
+			}
+		}
+	}
 	h.cache.SetAuthoritative(key, resp, ttl)
 }
 
