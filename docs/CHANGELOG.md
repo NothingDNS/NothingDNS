@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Settings that 1.5.2 ignored no longer keep the server from starting or reloading.** 1.5.3 refused them; now the server runs as 1.5.2 did and logs a warning, also with `-validate-config`:
+  - an `acl` rule whose `networks:` or `types:` is empty or cannot be read (`any`, or two networks in one string). As in 1.5.2 **such a rule matches every client or query type**, so look for `THE RULE MATCHES EVERY` in the log. A single valid value (`networks: 10.0.0.0/8`) is still applied, as in 1.5.3.
+  - with `dnssec.enabled: false`, an invalid `dnssec.signing`: `signature_validity` falls back to `720h`, NSEC3 `iterations` above 150 to 0, an unknown key type to `zsk`; a key without `private_key` is skipped, and without any key the zones are served unsigned.
+  - an unknown `cluster.consensus_mode`, for example `Raft`: the node runs as `swim`, without Raft replication.
+  - a signing key that cannot be loaded, when only zones in `views` use it: they are served unsigned.
+
 ## [1.5.3] — 2026-12-28
 
 Bug fixes, several of them against data loss. Some settings that were ignored are now errors: read "Changed" before upgrading.
@@ -17,6 +25,7 @@ Run `nothingdns -validate-config` before upgrading; these are now errors instead
 
 - an `acl` rule with `networks:` or `types:` present but empty (see the first entry below)
 - `-config` naming a file that does not exist
+- an unknown `cluster.consensus_mode`, for example `Raft`
 - an invalid `dnssec.signing` section while `dnssec.enabled` is `false`, for example `signature_validity: 30d` (write `720h`)
 
 A second server on the same `storage.data_dir` (without that setting: the same `zone_dir` or working directory) now refuses to start.
@@ -25,7 +34,7 @@ A server with `slave_zones` now answers `SERVFAIL` for the names of such a zone 
 
 `cache.enabled: false` now really turns the cache off, and `dnssec.signing.signature_validity` now also applies to answers.
 
-A cluster without `peers` (Raft) or without `encryption_key`, an unknown `cluster.consensus_mode` and a missing `dnssec.trust_anchor` file already stopped the server at start; `-validate-config` and reload now report them as well.
+A cluster without `peers` (Raft) or without `encryption_key` and a missing `dnssec.trust_anchor` file already stopped the server at start; `-validate-config` and reload now report them as well.
 
 Go, Python, TypeScript, Java and C# SDK: the fields of a planned change in the bulk PTR preview were renamed (see below).
 

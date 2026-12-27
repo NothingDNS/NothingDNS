@@ -33,6 +33,9 @@ Notlar:
     `dnssec.signing.signature_validity`, `cookie.secret_rotation`,
     `shutdown_timeout` (`must be positive`). Süreler Go formatındadır (`300ms`, `30s`, `5m`,
     `168h`); **`d` birimi yoktur** — `7d` değil `168h` yazın.
+    `dnssec.enabled: false` iken geçersiz `dnssec.signing` ayarları hata değil
+    uyarıdır: süre `720h`, 150'den büyük NSEC3 `iterations` 0, bilinmeyen anahtar
+    tipi `zsk` olur; kullanılabilir anahtar yoksa zone'lar imzasız sunulur.
   - Bilinmeyen ACL `types` değeri (aşağıdaki [ACL tip tablosu](#acl)).
 - **IPv6 değerleri**: `::`, `::1`, `fe80::`, `2001:db8::`, `::1/128`,
   `2001:db8::/32`, `::ffff:1.2.3.4` tırnaksız da tek bir adres olarak okunur
@@ -282,7 +285,7 @@ bir üst zone gerekir (bkz. SPECIFICATION §6.2.2).
 | `zone` | string | "" | hayır | AZ etiketi |
 | `weight` | int | `100` | hayır | Cluster yük ağırlığı |
 | `seed_nodes` | []string | `[]` | hayır | Bootstrap için seed listesi (`addr:port`) |
-| `consensus_mode` | string | `raft` | hayır | `raft` ya da `swim`; başka bir değer hatadır |
+| `consensus_mode` | string | `raft` | hayır | `raft` ya da `swim` (küçük harf); başka bir değerde uyarı verilir ve düğüm `swim` olarak, Raft replikasyonu olmadan çalışır |
 | `peers` | []object | `[]` | hayır | Raft üyeleri (`node_id`, `addr`). `raft` modunda zorunludur |
 | `encryption_key` | string | "" | hayır | Node'lar arası trafiğin AES-256 anahtarı (64 hex karakter), her node'da aynı. `allow_insecure` yoksa zorunludur |
 | `allow_insecure` | bool | `false` | hayır | Kümeyi `encryption_key` olmadan başlatır. Yalnızca geliştirme için: şifresiz trafikte bölge değişiklikleri taklit edilebilir |
@@ -371,6 +374,7 @@ acl:
   | Meta/sorgu | `AXFR` `IXFR` `ANY` `OPT` `TSIG` |
 
 - ACL, istemci adresi bilinmeyen isteklerde de değerlendirilir: adres hiçbir kurala uymaz, yani kural varsa REFUSED alır. ODoH'ta istemci adresi target'a HTTP ile bağlanan eştir (normalde oblivious proxy) — bkz. [`odoh`](#odoh).
+- `networks` veya `types` boşsa ya da okunamıyorsa (`any`, tek metinde iki ağ) sunucu yine açılır, ama değer yok sayılır ve kural **her istemciyle / her tiple eşleşir**; logda `THE RULE MATCHES EVERY …` uyarısı çıkar. Liste içindeki geçersiz bir öğe ise hatadır. Tek geçerli değer (`networks: 10.0.0.0/8`) tek öğeli liste sayılır.
 - Kural yoksa (`acl: []` ya da hiç yazılmamışsa) **her istemci** sunucunun kendi kayıtlarını sorgulayabilir.
 - Kural varsa sırayla değerlendirilir, ilk eşleşen kazanır; **hiçbir kurala uymayan istemci REFUSED** alır.
 - Hot-reload destekler; `<storage.data_dir>/access_policy.json` varsa (dashboard/API değişiklikleri) reload'da da config dosyasındaki `acl` yerine o kullanılır (bkz. aşağı).

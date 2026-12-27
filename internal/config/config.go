@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"reflect"
 	"strconv"
@@ -289,6 +290,7 @@ func unmarshalToConfig(node *Node, cfg *Config) error {
 		return err
 	}
 	defer cfg.warnACLAllowOnlyANY() // after the ACL section below is populated
+	defer cfg.ignoreUnusableSettings()
 
 	// Server config
 	if serverNode := node.Get("server"); serverNode != nil {
@@ -389,12 +391,10 @@ func unmarshalToConfig(node *Node, cfg *Config) error {
 		rule.Name = ruleNode.GetString("name")
 		rule.Action = ruleNode.GetString("action")
 		rule.Redirect = ruleNode.GetString("redirect")
-		if rule.Networks, err = aclMatchList(ruleNode, "networks"); err != nil {
-			return fmt.Errorf("acl[%d]: %w", len(cfg.ACL), err)
-		}
-		if rule.Types, err = aclMatchList(ruleNode, "types"); err != nil {
-			return fmt.Errorf("acl[%d]: %w", len(cfg.ACL), err)
-		}
+		rule.Networks = aclMatchList(ruleNode, len(cfg.ACL), "networks", "CLIENT", func(v string) bool {
+			return net.ParseIP(v) != nil || isValidCIDR(v)
+		})
+		rule.Types = aclMatchList(ruleNode, len(cfg.ACL), "types", "QUERY TYPE", isValidQueryType)
 		cfg.ACL = append(cfg.ACL, rule)
 	}
 
@@ -703,23 +703,76 @@ func checkBoolValues(node *Node, t reflect.Type, path string) error {
 	return nil
 }
 
-// aclMatchList reads networks or types of an ACL rule. A rule without the key
-// matches every client or type, so a value that is present but unusable must
-// not read as absent: "networks: 10.0.0.0/8" used to be dropped, and the allow
-// rule then admitted everyone (F976). One value is a list of one, as elsewhere.
-func aclMatchList(rule *Node, key string) ([]string, error) {
+// aclMatchList reads networks or types of an ACL rule; valid tells whether a
+// single value can be used. "networks: 10.0.0.0/8" is a list of one; it used to
+// be dropped, and the allow rule then admitted everyone (F976). A value that
+// cannot be used is still dropped, and the rule then matches everything, but
+// with a warning: it must not keep a server down that ran before (F1019).
+func aclMatchList(rule *Node, index int, key, all string, valid func(string) bool) []string {
 	child := rule.Get(key)
 	if child == nil {
-		return nil, nil
+		return nil
 	}
-	if child.Type == NodeMapping {
-		return nil, fmt.Errorf("%s: expected a list, got a mapping", key)
+	problem := "is empty"
+	switch child.Type {
+	case NodeSequence:
+		if list := child.getStringSlice(); len(list) > 0 {
+			return list // a bad entry in a list is an error in Validate
+		}
+	case NodeScalar:
+		value := strings.TrimSpace(child.Value)
+		if valid(value) {
+			return []string{value}
+		}
+		if value != "" {
+			problem = fmt.Sprintf("%q is not usable (write a list)", value)
+		}
+	default:
+		problem = "is not a list"
 	}
-	list := getStringSlice(rule, key, nil)
-	if len(list) == 0 || (len(list) == 1 && strings.TrimSpace(list[0]) == "") {
-		return nil, fmt.Errorf("%s: empty; give at least one value, or remove the key to match all", key)
+	util.Warnf("config: acl[%d] (%q): %s %s: ignored, THE RULE MATCHES EVERY %s. Correct it, or remove the key if that is intended.",
+		index, rule.GetString("name"), key, problem, all)
+	return nil
+}
+
+// ignoreUnusableSettings replaces settings that older releases ignored without
+// a word by what they had the effect of, and warns, so that an upgrade does not
+// keep the server down (F1019). Called from the load path, once per load.
+func (c *Config) ignoreUnusableSettings() {
+	if m := c.Cluster.ConsensusMode; c.Cluster.Enabled && m != "raft" && m != "swim" && m != "" {
+		util.Warnf("config: cluster.consensus_mode %q is unknown (raft or swim, in lower case): running as swim, WITHOUT Raft replication", m)
+		c.Cluster.ConsensusMode = "swim"
 	}
-	return list, nil
+
+	// With dnssec.enabled these have always been errors.
+	s := &c.DNSSEC.Signing
+	if c.DNSSEC.Enabled || !s.Enabled {
+		return
+	}
+	if len(appendPositiveDurationValidation(nil, "", "", s.SignatureValidity)) > 0 {
+		util.Warnf("config: dnssec.signing.signature_validity %q is not a positive duration such as 720h (there is no unit for days): using the default, 720h", s.SignatureValidity)
+		s.SignatureValidity = ""
+	}
+	if s.NSEC3 != nil && s.NSEC3.Iterations > MaxNSEC3Iterations {
+		util.Warnf("config: dnssec.signing.nsec3.iterations %d exceeds the maximum of %d: using 0, the recommended value (RFC 9276)", s.NSEC3.Iterations, MaxNSEC3Iterations)
+		s.NSEC3.Iterations = 0
+	}
+	var keys []KeyConfig
+	for i, key := range s.Keys {
+		if key.PrivateKey == "" {
+			util.Warnf("config: dnssec.signing.keys[%d] has no private_key: key ignored", i)
+			continue
+		}
+		if key.Type != "" && key.Type != "ksk" && key.Type != "zsk" {
+			util.Warnf("config: dnssec.signing.keys[%d]: type %q is unknown (ksk or zsk): used as zsk", i, key.Type)
+			key.Type = "zsk"
+		}
+		keys = append(keys, key)
+	}
+	if s.Keys = keys; len(keys) == 0 {
+		util.Warnf("config: dnssec.signing is enabled without a usable key: ZONES ARE SERVED UNSIGNED")
+		s.Enabled = false
+	}
 }
 
 func getString(node *Node, key string, defaultValue string) string {

@@ -19,7 +19,7 @@ func TestValidateClusterLikeStart(t *testing.T) {
 		{"default mode without peers", "  encryption_key: " + key + "\n", "requires peers"},
 		{"raft without key", "  consensus_mode: raft\n" + peers, "encryption_key is required"},
 		{"swim seeds without key", "  consensus_mode: swim\n" + seeds, "encryption_key is required"},
-		{"unknown mode", "  consensus_mode: Raft\n  encryption_key: " + key + "\n" + peers, "invalid consensus_mode"},
+		{"unknown mode", "  consensus_mode: Raft\n  encryption_key: " + key + "\n" + peers, ""}, // runs as swim, with a warning (F1019)
 	} {
 		cfg, err := UnmarshalYAML("cluster:\n  enabled: true\n" + c.cluster)
 		if err != nil {

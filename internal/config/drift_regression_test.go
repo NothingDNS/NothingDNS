@@ -7,39 +7,44 @@ import (
 	"github.com/nothingdns/nothingdns/internal/util"
 )
 
-// A networks or types value that is not a list used to be dropped, and a rule
-// without one matches everyone: "allow 10.0.0.0/8" allowed all clients (F976).
-func TestACLNetworksAndTypesNeverDropped(t *testing.T) {
-	rule := func(body string) string { return "acl:\n  - name: r\n    action: allow\n" + body }
+// "allow 10.0.0.0/8" written without a list used to be dropped, and allowed all
+// clients (F976). A value that cannot be used is still dropped, but with a
+// warning, and does not keep the server down (F1019).
+func TestACLNetworksAndTypesValues(t *testing.T) {
+	const net10, all = "10.0.0.0/8", "THE RULE MATCHES EVERY "
 	for _, c := range []struct {
-		name, yaml, want string // want "" = accepted
+		name, body, networks, types, warning string
 	}{
-		{"list (control)", rule("    networks: [10.0.0.0/8]\n    types: [A]\n"), ""},
-		{"block list (control)", rule("    networks:\n      - 10.0.0.0/8\n    types:\n      - A\n"), ""},
-		{"one value", rule("    networks: 10.0.0.0/8\n    types: A\n"), ""},
-		{"networks without a value", rule("    networks:\n"), "acl[0]: networks: empty"},
-		{"networks empty list", rule("    networks: []\n"), "acl[0]: networks: empty"},
-		{"types without a value", rule("    networks: [10.0.0.0/8]\n    types:\n"), "acl[0]: types: empty"},
-		{"networks as a mapping", rule("    networks:\n      a: 10.0.0.0/8\n"), "acl[0]: networks: expected a list"},
+		{"list (control)", "    networks: [10.0.0.0/8]\n    types: [A]\n", net10, "A", ""},
+		{"block list (control)", "    networks:\n      - 10.0.0.0/8\n    types:\n      - A\n", net10, "A", ""},
+		{"no keys (control)", "", "", "", ""},
+		{"one value", "    networks: 10.0.0.0/8\n    types: A\n", net10, "A", ""},
+		{"one address", "    networks: 10.0.0.1\n", "10.0.0.1", "", ""},
+		{"networks without a value", "    networks:\n", "", "", all + "CLIENT"},
+		{"networks empty list", "    networks: []\n", "", "", all + "CLIENT"},
+		{"networks as a mapping", "    networks:\n      a: 10.0.0.0/8\n", "", "", all + "CLIENT"},
+		{"networks any", "    networks: any\n", "", "", all + "CLIENT"},
+		{"two networks in one string", "    networks: \"10.0.0.0/8, 10.1.0.0/16\"\n", "", "", all + "CLIENT"},
+		{"types without a value", "    networks: [10.0.0.0/8]\n    types:\n", net10, "", all + "QUERY TYPE"},
+		{"types all", "    networks: [10.0.0.0/8]\n    types: all\n", net10, "", all + "QUERY TYPE"},
 	} {
-		cfg, err := UnmarshalYAML(c.yaml)
-		if c.want != "" {
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("%s\n EXPECTED error %q\n ACTUAL   %v, rules %+v", c.name, c.want, err, cfg)
-			}
+		var cfg *Config
+		var err error
+		out := captureWarnings(t, func() { cfg, err = UnmarshalYAML("acl:\n  - name: r\n    action: allow\n" + c.body) })
+		if err != nil || len(cfg.ACL) != 1 || len(cfg.Validate()) != 0 {
+			t.Errorf("%s: EXPECTED it to load ACTUAL %v", c.name, err)
 			continue
 		}
-		if err != nil {
-			t.Errorf("%s: %v", c.name, err)
-			continue
-		}
-		if r := cfg.ACL[0]; len(r.Networks) != 1 || r.Networks[0] != "10.0.0.0/8" || len(r.Types) != 1 || r.Types[0] != "A" {
-			t.Errorf("%s\n EXPECTED networks [10.0.0.0/8] types [A]\n ACTUAL   networks %v types %v", c.name, r.Networks, r.Types)
+		networks, types := strings.Join(cfg.ACL[0].Networks, " "), strings.Join(cfg.ACL[0].Types, " ")
+		if networks != c.networks || types != c.types || strings.Contains(out, all) != (c.warning != "") || !strings.Contains(out, c.warning) {
+			t.Errorf("%s\n EXPECTED networks %q types %q warning %q\n ACTUAL   networks %q types %q warning %q",
+				c.name, c.networks, c.types, c.warning, networks, types, out)
 		}
 	}
-	cfg, err := UnmarshalYAML(rule(""))
-	if err != nil || len(cfg.ACL) != 1 {
-		t.Errorf("rule without networks (matches all, control): %v %v", cfg, err)
+	// An entry in a list has always been checked.
+	cfg, err := UnmarshalYAML("acl:\n  - name: r\n    action: allow\n    networks: [bad]\n")
+	if err != nil || len(cfg.Validate()) == 0 {
+		t.Errorf("networks: [bad]: EXPECTED a validation error (%v)", err)
 	}
 }
 

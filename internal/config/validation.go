@@ -705,7 +705,7 @@ func (c *Config) validateDNSSEC() []string {
 			if key.Type != "" && !validKeyTypes[key.Type] {
 				errors = append(errors, fmt.Sprintf("%s: invalid type '%s' (must be ksk or zsk)", prefix, key.Type))
 			}
-			if key.Algorithm != 0 {
+			if key.Algorithm != 0 && c.DNSSEC.Enabled { // else the signer refuses it (F1019)
 				validAlgorithms := map[uint8]bool{5: true, 8: true, 10: true, 13: true, 14: true, 15: true}
 				if !validAlgorithms[key.Algorithm] {
 					errors = append(errors, fmt.Sprintf("%s: unsupported algorithm %d", prefix, key.Algorithm))

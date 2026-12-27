@@ -1617,7 +1617,8 @@ func validateRuntimeAssets(cfg *config.Config) error {
 				return fmt.Errorf("validating zone file %s for view %s: %w", zoneFile, view.Name, err)
 			}
 			if _, err := loadZoneSigner(z, cfg.DNSSEC.Signing); err != nil {
-				return fmt.Errorf("validating DNSSEC signer for %s in view %s: %w", z.Origin, view.Name, err)
+				// The server runs then, and always has (F1019).
+				util.Warnf("DNSSEC: zone %s in view %s is served UNSIGNED, cannot build its signer: %v", z.Origin, view.Name, err)
 			}
 		}
 	}

@@ -75,3 +75,29 @@ func TestDNS64TurnedOffAtRuntimeCanReturn(t *testing.T) {
 		mgr.Stop()
 	}
 }
+
+// A view zone whose signer cannot be built is served unsigned, with an error in
+// the log; the check before the start must not refuse it (F1019).
+func TestViewSignerFailureDoesNotStopStart(t *testing.T) {
+	dir := t.TempDir()
+	zoneFile, cfgFile := filepath.Join(dir, "v.zone"), filepath.Join(dir, "c.yaml")
+	const zoneText = "$ORIGIN v.example.\n$TTL 60\n@ IN SOA ns a 1 3600 600 86400 60\n@ IN NS ns\nns IN A 192.0.2.1\n"
+	view := "views:\n  - name: v\n    match_clients: [127.0.0.1/32]\n    zone_files: [" + zoneFile + "]\n"
+	const signing = "dnssec:\n  enabled: false\n  signing:\n    enabled: true\n    keys:\n      - private_key: /nonexistent.pem\n        type: ksk\n        algorithm: 13\n"
+	for name, c := range map[string]struct {
+		yaml string
+		ok   bool
+	}{
+		"view zone":             {view + signing, true},
+		"global zone (control)": {"zones: [" + zoneFile + "]\n" + signing, false},
+	} {
+		for path, text := range map[string]string{zoneFile: zoneText, cfgFile: c.yaml} {
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := validateConfigOnly(cfgFile); (err == nil) != c.ok {
+			t.Errorf("%s: EXPECTED accepted=%v ACTUAL %v", name, c.ok, err)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/nothingdns/nothingdns/internal/filter"
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/transfer"
+	"github.com/nothingdns/nothingdns/internal/util"
 	"github.com/nothingdns/nothingdns/internal/zone"
 )
 
@@ -130,7 +131,12 @@ func TestValidateChecksSignerOfViewZones(t *testing.T) {
 		t.Fatalf("valid key (control): %v", err)
 	}
 	cfg.DNSSEC.Signing.Keys[0].PrivateKey = filepath.Join(dir, "missing.pem")
-	if err := validateRuntimeAssets(cfg); err == nil || !strings.Contains(err.Error(), "viewonly.test. in view all") {
-		t.Fatalf("missing key accepted: %v", err)
+	var out strings.Builder
+	prev := util.GetDefaultLogger()
+	util.SetDefaultLogger(util.NewLogger(util.WARN, util.TextFormat, &out))
+	defer util.SetDefaultLogger(prev)
+	// Reported, but not an error: the server runs then (F1019).
+	if err := validateRuntimeAssets(cfg); err != nil || !strings.Contains(out.String(), "viewonly.test. in view all is served UNSIGNED") {
+		t.Fatalf("missing key: EXPECTED a warning ACTUAL error %v, log %q", err, out.String())
 	}
 }
