@@ -1298,6 +1298,8 @@ func (h *integratedHandler) RebuildZoneTree() {
 	// transferable zone's serial. It only schedules async sends.
 	var notifyZones map[string]*zone.Zone
 	defer func() {
+		// Before the NOTIFYs, which make secondaries ask for the changes.
+		h.dropStaleJournals(notifyZones)
 		if h.transfer.Notifier != nil {
 			h.transfer.Notifier.Observe(notifyZones)
 		}
@@ -1364,6 +1366,22 @@ func (h *integratedHandler) RebuildZoneTree() {
 		h.kvPersistence,
 		h.zoneTree,
 	).withSlaveZones(h.transfer.SlaveManager)
+}
+
+// dropStaleJournals tells the IXFR server where each zone's serial is now, so
+// that it forgets journals the zones no longer follow (F961). Callers must not
+// hold any zone lock.
+func (h *integratedHandler) dropStaleJournals(zones map[string]*zone.Zone) {
+	if h.transfer.IXFRServer == nil {
+		return
+	}
+	serials := make(map[string]uint32, len(zones))
+	for origin, z := range zones {
+		if serial, ok := zoneSerial(z); ok {
+			serials[strings.ToLower(origin)] = serial
+		}
+	}
+	h.transfer.IXFRServer.DropStaleJournals(serials)
 }
 
 // ensureZoneSigners keeps the signer set in step with the zone set when

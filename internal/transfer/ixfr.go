@@ -61,6 +61,15 @@ type IXFRServer struct {
 	journalsMu     sync.RWMutex                   // Protects journals map
 	journalStore   JournalStore                   // Optional persistent storage
 	maxJournalSize int                            // Maximum entries per zone
+
+	// journalEnds holds, for each zone DropStaleJournals has seen, the serial
+	// its journal ends at (nil: no entries). Protected by recordMu.
+	journalEnds map[string]*uint32
+	// recordMu serializes adding to and dropping journals, disk included. It
+	// is taken before journalsMu, which transfers need and is never held
+	// during disk access.
+	recordMu sync.Mutex
+	drops    uint64 // journals dropped so far; protected by journalsMu
 }
 
 // NewIXFRServer creates a new IXFR server
@@ -73,6 +82,7 @@ func NewIXFRServer(axfrServer *AXFRServer) *IXFRServer {
 		zones:          axfrServer.zones,
 		journals:       make(map[string][]*IXFRJournalEntry),
 		maxJournalSize: 100, // Default: keep last 100 changes
+		journalEnds:    make(map[string]*uint32),
 	}
 }
 
@@ -109,6 +119,9 @@ func (s *IXFRServer) RecordChange(zoneName string, oldSerial, newSerial uint32, 
 		Timestamp: time.Now(),
 	}
 
+	// Held until the entry is stored, so DropStaleJournals cannot run between.
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
 	s.journalsMu.Lock()
 	if s.journals == nil {
 		s.journals = make(map[string][]*IXFRJournalEntry)
@@ -123,6 +136,10 @@ func (s *IXFRServer) RecordChange(zoneName string, oldSerial, newSerial uint32, 
 		s.journals[zoneName] = s.journals[zoneName][len(s.journals[zoneName])-s.maxJournalSize:]
 	}
 	s.journalsMu.Unlock()
+	if s.journalEnds == nil {
+		s.journalEnds = make(map[string]*uint32)
+	}
+	s.journalEnds[zoneName] = &newSerial
 
 	// Persist to journal store if configured
 	if s.journalStore != nil {
@@ -130,6 +147,70 @@ func (s *IXFRServer) RecordChange(zoneName string, oldSerial, newSerial uint32, 
 			util.Warnf("ixfr: failed to persist journal entry: %v", err)
 		}
 	}
+}
+
+// DropStaleJournals forgets the journal of every zone whose serial went back
+// behind it (deleted and created again, an older zone file loaded) and of every
+// zone that is gone. serials holds the current serial of each zone by lower-case
+// origin; call it after every change of the zones.
+//
+// Journal entries are matched by serial alone. Once a zone that went back
+// reaches the journaled serials again, by other changes, the entries describe
+// another history, and a secondary that was sent them ended up with a different
+// zone at the primary's serial (F961).
+func (s *IXFRServer) DropStaleJournals(serials map[string]uint32) {
+	if s == nil {
+		return
+	}
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	if s.journalEnds == nil {
+		s.journalEnds = make(map[string]*uint32)
+	}
+	for zoneName, serial := range serials {
+		end, seen := s.journalEnds[zoneName]
+		if !seen {
+			// First look at this zone: its journal may be on disk only.
+			if s.journalStore != nil {
+				entries, err := s.journalStore.LoadEntries(zoneName)
+				if err != nil {
+					util.Warnf("ixfr: failed to load journal from store: %v", err)
+					continue
+				}
+				if len(entries) > 0 {
+					end = &entries[len(entries)-1].Serial
+				}
+			}
+			s.journalEnds[zoneName] = end
+		}
+		if end != nil && serialIsNewer(*end, serial) {
+			s.dropJournalLocked(zoneName)
+		}
+	}
+	for zoneName := range s.journalEnds {
+		if _, ok := serials[zoneName]; !ok {
+			s.dropJournalLocked(zoneName)
+		}
+	}
+}
+
+// dropJournalLocked removes a zone's journal from memory and from the store.
+// If the store fails, the zone is looked at again on the next call. The caller
+// holds recordMu.
+func (s *IXFRServer) dropJournalLocked(zoneName string) {
+	if s.journalStore != nil {
+		if err := s.journalStore.Truncate(zoneName, 0); err != nil {
+			util.Warnf("ixfr: failed to remove the outdated journal of %s: %v", zoneName, err)
+			return
+		}
+	}
+	delete(s.journalEnds, zoneName)
+	// After the store, so a transfer that read the store before cannot put the
+	// journal back.
+	s.journalsMu.Lock()
+	delete(s.journals, zoneName)
+	s.drops++
+	s.journalsMu.Unlock()
 }
 
 // HandleIXFR handles an IXFR request message
@@ -314,6 +395,7 @@ func (s *IXFRServer) generateIncrementalIXFR(z *zone.Zone, clientSerial uint32) 
 
 	s.journalsMu.RLock()
 	journal := s.journals[zoneName]
+	drops := s.drops
 	s.journalsMu.RUnlock()
 
 	if len(journal) == 0 && s.journalStore != nil {
@@ -322,9 +404,12 @@ func (s *IXFRServer) generateIncrementalIXFR(z *zone.Zone, clientSerial uint32) 
 		if err != nil {
 			util.Warnf("ixfr: failed to load journal from store: %v", err)
 		} else if len(entries) > 0 {
-			s.journalsMu.Lock()
-			s.journals[zoneName] = entries
 			journal = entries
+			s.journalsMu.Lock()
+			// Unless it was dropped, or added to, meanwhile.
+			if s.drops == drops && len(s.journals[zoneName]) == 0 {
+				s.journals[zoneName] = entries
+			}
 			s.journalsMu.Unlock()
 		}
 	}

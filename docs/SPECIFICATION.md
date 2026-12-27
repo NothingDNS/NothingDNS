@@ -627,9 +627,11 @@ the data:
   client's (§10.3)
 
 ### 8.2 Journal
-- Journal of the changes made by dynamic updates and other zone edits
+- Journal of the changes made by dynamic updates (§7.2)
 - Used for IXFR generation; a request the journal cannot cover is answered with
   a full (AXFR-style) transfer
+- Dropped when the zone's serial goes back (zone deleted and created again,
+  older zone file loaded) or the zone is removed
 - Kept to the most recent entries per zone (default 100); older ones are
   trimmed, not merged into the zone file
 - Reloaded on startup
