@@ -28,6 +28,9 @@ const (
 	// DoQMaxMessageSize is the maximum DNS message size over QUIC.
 	DoQMaxMessageSize = 65535
 
+	// doqFINWait is how long an answered stream waits for the client's FIN.
+	doqFINWait = 2 * time.Second
+
 	// DoQStreamIdleTimeout is how long a stream can be idle before closing.
 	DoQStreamIdleTimeout = 30 * time.Second
 
@@ -507,10 +510,17 @@ func (s *DoQServer) handleStream(conn *quic.Conn, stream *quic.Stream) {
 	streamDone = true
 
 	// The query was read by its length, so the client's FIN may still be
-	// unread or on its way. Let go of the receive side: until then the stream
-	// counts against the client's limit, and a connection stopped answering
-	// after DoQMaxStreamsPerConnection queries (F936). quic-go sends
-	// STOP_SENDING only when the FIN did not come with the query.
+	// unread or on its way. Take it, or let go of the receive side: until then
+	// the stream counts against the client's limit, and a connection stopped
+	// answering after DoQMaxStreamsPerConnection queries (F936). Letting go
+	// sends STOP_SENDING, which fails a close the client has yet to make, so
+	// the FIN gets some time to arrive first (F960).
+	if err := stream.SetReadDeadline(time.Now().Add(doqFINWait)); err == nil {
+		var extra [1]byte
+		if n, err := stream.Read(extra[:]); n == 0 && errors.Is(err, io.EOF) {
+			return
+		}
+	}
 	stream.CancelRead(0x00)
 }
 
