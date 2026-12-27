@@ -40,14 +40,15 @@ func (c *dns64CaptureWriter) Unwrap() server.ResponseWriter  { return c.inner }
 func (c *dns64CaptureWriter) MaxSize() int                   { return c.inner.MaxSize() }
 
 // serveAuthoritative answers q from z (handleAuthoritative), applying DNS64
-// to a AAAA query whose answer from the zone holds no usable AAAA.
-func (h *integratedHandler) serveAuthoritative(z *zone.Zone, w server.ResponseWriter, q *query) bool {
+// to a AAAA query whose answer from the zone holds no usable AAAA. view is as
+// for handleAuthoritative.
+func (h *integratedHandler) serveAuthoritative(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, q *query) bool {
 	if h.security.DNS64Synth == nil || q.qtype != protocol.TypeAAAA || q.msg.Header.Flags.CD {
 		// RFC 6147 §5.5: a CD=1 client validates itself and gets the real answer.
-		return h.handleAuthoritative(z, w, q.msg, q.q, q.qname, &q.cacheHit)
+		return h.handleAuthoritative(z, view, w, q.msg, q.q, q.qname, &q.cacheHit)
 	}
 	cw := &dns64CaptureWriter{inner: w}
-	if !h.handleAuthoritative(z, cw, q.msg, q.q, q.qname, &q.cacheHit) {
+	if !h.handleAuthoritative(z, view, cw, q.msg, q.q, q.qname, &q.cacheHit) {
 		return false
 	}
 	if cw.msg == nil {
@@ -55,7 +56,7 @@ func (h *integratedHandler) serveAuthoritative(z *zone.Zone, w server.ResponseWr
 	}
 	resp := cw.msg
 	if !cw.rpzHandled { // an RPZ answer to the AAAA query stands (F879)
-		synth, handled := h.synthesizeLocalDNS64(z, w, q, resp)
+		synth, handled := h.synthesizeLocalDNS64(z, view, w, q, resp)
 		if handled {
 			return true
 		}
@@ -134,7 +135,7 @@ func capSynthesizedTTL(synth, negative *protocol.Message) {
 // AAAA, a non-NOERROR answer (NXDOMAIN, a refusal), or no A RRset at the name.
 // handled reports that an RPZ rule triggered by the A answer has answered the
 // query instead, as on the forwarding path (F879).
-func (h *integratedHandler) synthesizeLocalDNS64(z *zone.Zone, w server.ResponseWriter, q *query, resp *protocol.Message) (synth *protocol.Message, handled bool) {
+func (h *integratedHandler) synthesizeLocalDNS64(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, q *query, resp *protocol.Message) (synth *protocol.Message, handled bool) {
 	synthesizer := h.security.DNS64Synth
 	// RFC 6147 §5.1.4: excluded AAAA records are unusable for the client.
 	synthesizer.FilterExcludedAAAA(q.q, resp)
@@ -145,7 +146,7 @@ func (h *integratedHandler) synthesizeLocalDNS64(z *zone.Zone, w server.Response
 	aMsg.Questions = []*protocol.Question{{Name: q.q.Name.Copy(), QType: protocol.TypeA, QClass: q.q.QClass}}
 	acw := &dns64CaptureWriter{inner: w, skipRPZ: true}
 	var aCacheHit bool
-	if !h.handleAuthoritative(z, acw, aMsg, aMsg.Questions[0], q.qname, &aCacheHit) || acw.msg == nil {
+	if !h.handleAuthoritative(z, view, acw, aMsg, aMsg.Questions[0], q.qname, &aCacheHit) || acw.msg == nil {
 		return nil, false
 	}
 	aResp := acw.msg

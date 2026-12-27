@@ -21,8 +21,9 @@ import (
 // CNAME chasing is deferred to the caller (ServeDNS) which can resolve
 // across zones, cache, and upstream. cacheHit, when non-nil, is set when the
 // answer came from the authoritative answer cache, so the query log, the
-// dashboard and tracing report it as cached.
-func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, qname string, cacheHit *bool) bool {
+// dashboard and tracing report it as cached. view holds the zones of the
+// split-horizon view z belongs to, nil means all local zones.
+func (h *integratedHandler) handleAuthoritative(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, qname string, cacheHit *bool) bool {
 	qtype := q.QType
 
 	// Check if client wants DNSSEC (DO bit in OPT record)
@@ -130,7 +131,7 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 	// DNAME owner — occluded, RFC 6672 §2.4 — was answered (and signed)
 	// instead of the redirection (RFC 1034 §4.3.2 step 3c).
 	if dnameRec, synthTarget, found := z.FindDNAME(qname); found {
-		h.handleDNAMERecord(z, w, r, q, qname, dnameRec, synthTarget, wantsDNSSEC)
+		h.handleDNAMERecord(z, view, w, r, q, qname, dnameRec, synthTarget, wantsDNSSEC)
 		return true
 	}
 
@@ -196,7 +197,7 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, w server.ResponseW
 			}
 			// F303: a wildcard CNAME applies to every qtype (RFC 4592 §2.2.1,
 			// RFC 1034 §4.3.2 step 3c), not only to CNAME queries.
-			if qtype != protocol.TypeCNAME && h.answerWildcardCNAME(z, w, r, q, qname, wantsDNSSEC) {
+			if qtype != protocol.TypeCNAME && h.answerWildcardCNAME(z, view, w, r, q, qname, wantsDNSSEC) {
 				return true
 			}
 			// Wildcard exists but no records of the requested type → NODATA
@@ -233,10 +234,9 @@ func (h *integratedHandler) geoNameAtOrBelow(qname string) bool {
 }
 
 // answerWildcardCNAME synthesizes the CNAME owned by the wildcard that covers
-// qname and follows its target, first inside z (which may be a view zone that
-// the global zone set does not hold), then through resolveCNAMETarget. It
-// returns false when the covering wildcard owns no CNAME.
-func (h *integratedHandler) answerWildcardCNAME(z *zone.Zone, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, qname string, wantsDNSSEC bool) bool {
+// qname and follows its target through the zones of view, as for a plain CNAME.
+// It returns false when the covering wildcard owns no CNAME.
+func (h *integratedHandler) answerWildcardCNAME(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, qname string, wantsDNSSEC bool) bool {
 	cnames, wildcard, found := z.LookupWildcard(qname, "CNAME")
 	if !found || len(cnames) == 0 {
 		return false
@@ -247,9 +247,9 @@ func (h *integratedHandler) answerWildcardCNAME(z *zone.Zone, w server.ResponseW
 	target := canonicalize(synth.RData)
 
 	resp := h.buildWildcardResponse(r, z, wildcard, []zone.Record{synth}, wantsDNSSEC)
-	// F517/F518: the target is answered by its own zone (z first: it may be
-	// a view zone), signed, with a denial proof when it is negative.
-	tgt := h.resolveChainTarget(w, r, map[string]*zone.Zone{z.Origin: z}, target, q.QType, wantsDNSSEC)
+	// F517/F518: the target is answered by its own zone, signed, with a
+	// denial proof when it is negative. That zone need not be z (F965).
+	tgt := h.resolveChainTarget(w, r, view, target, q.QType, wantsDNSSEC)
 	for _, rr := range tgt.answers {
 		resp.AddAnswer(rr)
 	}
@@ -626,7 +626,7 @@ func (h *integratedHandler) addSOAAuthority(resp *protocol.Message, z *zone.Zone
 // the target, returning a complete DNS response with both DNAME and CNAME
 // records plus the resolved target answers.
 // Per RFC 6672, a DNAME at a superdomain synthesizes a CNAME for subdomains.
-func (h *integratedHandler) handleDNAMERecord(z *zone.Zone, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, qname string, dnameRecord zone.Record, synthCNAMETarget string, wantsDNSSEC bool) {
+func (h *integratedHandler) handleDNAMERecord(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, qname string, dnameRecord zone.Record, synthCNAMETarget string, wantsDNSSEC bool) {
 	qtype := q.QType
 
 	// Build the DNAME resource record
@@ -667,9 +667,9 @@ func (h *integratedHandler) handleDNAMERecord(z *zone.Zone, w server.ResponseWri
 		Data:  &protocol.RDataCNAME{CName: synthCNAMETargetParsed},
 	}
 
-	// Resolve the synthesized CNAME target. F517/F518: by its own zone (z
-	// first: it may be a view zone), signed, with a denial proof when negative.
-	tgt := h.resolveChainTarget(w, r, map[string]*zone.Zone{z.Origin: z}, synthCNAMETarget, qtype, wantsDNSSEC)
+	// Resolve the synthesized CNAME target. F517/F518: by its own zone,
+	// signed, with a denial proof when negative. That zone need not be z (F965).
+	tgt := h.resolveChainTarget(w, r, view, synthCNAMETarget, qtype, wantsDNSSEC)
 
 	// Build the response
 	resp := &protocol.Message{

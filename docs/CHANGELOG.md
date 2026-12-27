@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Wildcard CNAME and DNAME targets in another zone were answered by the wrong zone**: the target was looked up in the alias's own zone first, then in the zones outside any view. In a split-horizon view, an alias to a name in another zone of the same view (`*.apps.corp.example CNAME host.other.example`) therefore got the address from the public zone or the upstream servers instead of the view's own. Without views, a target in a child zone hosted on the same server got `NXDOMAIN`, or no address. The target is now answered as for a plain CNAME: by the most specific zone, inside the view first.
+
 ## [1.5.2] — 2026-12-27
 
 Bug fixes. After upgrading from 1.5.1:

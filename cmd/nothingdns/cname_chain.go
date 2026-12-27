@@ -111,7 +111,7 @@ type cnameTarget struct {
 }
 
 // chainZone returns the zone authoritative for name: inside view when it
-// holds one (split-horizon, or the zone a wildcard/DNAME answer came from),
+// holds one (split-horizon),
 // otherwise among all local zones.
 func (h *integratedHandler) chainZone(view map[string]*zone.Zone, name string) *zone.Zone {
 	if z := authoritativeZoneIn(view, name); z != nil {
