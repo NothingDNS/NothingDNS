@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.3] — 2026-12-28
+
+Bug fixes, several of them against data loss. Some settings that were ignored are now errors: read "Changed" before upgrading.
+
 ### Changed
 
 Run `nothingdns -validate-config` before upgrading; these are now errors instead of being ignored:
