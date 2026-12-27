@@ -1,6 +1,8 @@
 package api
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/nothingdns/nothingdns/internal/zone"
@@ -39,13 +41,13 @@ func (s *ZoneService) ListZones() *ZoneListResponse {
 
 	// L-N5: cap the response. Operators with thousands of zones would
 	// otherwise build a proportional JSON document and freeze the dashboard.
-	count := 0
-	for name, z := range zones {
-		if count >= ZoneListMaxResults {
-			resp.Truncated = true
-			break
-		}
-
+	names := slices.Sorted(maps.Keys(zones))
+	if len(names) > ZoneListMaxResults {
+		resp.Truncated = true
+		names = names[:ZoneListMaxResults]
+	}
+	for _, name := range names {
+		z := zones[name]
 		z.RLock()
 		recordCount := 0
 		for _, records := range z.Records {
@@ -62,7 +64,6 @@ func (s *ZoneService) ListZones() *ZoneListResponse {
 			Serial:  serial,
 			Records: recordCount,
 		})
-		count++
 	}
 
 	return resp

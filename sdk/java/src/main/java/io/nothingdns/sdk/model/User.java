@@ -21,6 +21,8 @@ public final class User {
     private String createdAt;
     @SerializedName("updated_at")
     private String updatedAt;
+    @SerializedName("config_defined")
+    private boolean configDefined;
 
     private User() {
     }
@@ -39,6 +41,7 @@ public final class User {
         u.role = Json.str(o, "role");
         u.createdAt = Json.str(o, "created_at");
         u.updatedAt = Json.str(o, "updated_at");
+        u.configDefined = Json.bool(o, "config_defined");
         return u;
     }
 
@@ -81,6 +84,14 @@ public final class User {
      */
     public String getUpdatedAt() {
         return updatedAt;
+    }
+
+    /**
+     * @return whether the account is defined in the server's config file (set
+     *         by the user list); it can only be changed there, the API answers 409
+     */
+    public boolean isConfigDefined() {
+        return configDefined;
     }
 
     @Override

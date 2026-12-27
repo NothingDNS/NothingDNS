@@ -352,23 +352,43 @@ export const slaveZoneFromJson = (json: unknown): SlaveZone => {
   };
 };
 
-/** One record the bulk PTR generator would create (wire format is camelCase). */
+/** One address of a bulk PTR preview (wire format is camelCase). */
 export interface PTRChange {
-  name: string;
-  type: string;
-  ttl: number;
-  data: string;
+  /** The address. */
+  ip: string;
+  /** The host name the PTR record points to. */
+  ptrName: string;
+  /** The owner of the A record, with addA. */
+  aName?: string;
+  /** The zone that receives the A record, with addA. */
+  aZone?: string;
+  /** What the generator would do: add, skip or override. */
   action: string;
+  /** Whether the address already has a PTR record. */
+  ptrExist: boolean;
+  /** Whether the A record already exists. */
+  aExist?: boolean;
+  /** The present target of an existing PTR record. */
+  oldPtr?: string;
+  /** The present address of an existing A record. */
+  oldA?: string;
+  /** The owner name of the PTR record, relative to the zone. */
+  revRecord: string;
 }
 
 const ptrChangeFromJson = (json: unknown): PTRChange => {
   const d = asRecord(json);
   return {
-    name: str(d.name),
-    type: str(d.type),
-    ttl: num(d.ttl),
-    data: str(d.data),
+    ip: str(d.ip),
+    ptrName: str(d.ptrName),
+    aName: d.aName === undefined ? undefined : str(d.aName),
+    aZone: d.aZone === undefined ? undefined : str(d.aZone),
     action: str(d.action),
+    ptrExist: d.ptrExist === true,
+    aExist: d.aExist === undefined ? undefined : d.aExist === true,
+    oldPtr: d.oldPtr === undefined ? undefined : str(d.oldPtr),
+    oldA: d.oldA === undefined ? undefined : str(d.oldA),
+    revRecord: str(d.revRecord),
   };
 };
 

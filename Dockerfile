@@ -92,9 +92,6 @@ WORKDIR /data
 # Volume for persistent data
 VOLUME ["/data"]
 
-# Default configuration path
-ENV NOTHINGDNS_CONFIG=/etc/nothingdns/nothingdns.yaml
-
 # Health check delegated to orchestrator (K8s/Docker Swarm) probes,
 # OR run dnsctl in-image — it ships at /usr/local/bin/dnsctl and
 # exits non-zero when the /health endpoint is unreachable. wget /

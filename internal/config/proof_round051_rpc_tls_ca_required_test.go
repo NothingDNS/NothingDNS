@@ -47,6 +47,10 @@ cluster:
 	withCA := `
 cluster:
   enabled: true
+  allow_insecure: true
+  peers:
+    - node_id: b
+      addr: 192.0.2.2:7946
   rpc:
     enabled: true
     tls_cert_file: "/etc/nothingdns/pki/node.pem"

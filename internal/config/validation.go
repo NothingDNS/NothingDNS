@@ -936,6 +936,23 @@ func (c *Config) validateCluster() []string {
 		errors = append(errors, fmt.Sprintf("cluster: invalid gossip_port %d (must be 1-65535)", c.Cluster.GossipPort))
 	}
 
+	// What the cluster refuses at start (F990).
+	switch c.Cluster.ConsensusMode {
+	case "raft":
+		if len(c.Cluster.Peers) == 0 {
+			errors = append(errors, "cluster: consensus_mode raft (the default) requires peers")
+		}
+		if c.Cluster.EncryptionKey == "" && !c.Cluster.AllowInsecureCluster {
+			errors = append(errors, "cluster: encryption_key is required for consensus_mode raft (or allow_insecure: true for development)")
+		}
+	case "swim", "":
+		if c.Cluster.EncryptionKey == "" && !c.Cluster.AllowInsecureCluster {
+			errors = append(errors, "cluster: encryption_key is required for consensus_mode swim (or allow_insecure: true for development)")
+		}
+	default:
+		errors = append(errors, fmt.Sprintf("cluster: invalid consensus_mode %q (must be raft or swim)", c.Cluster.ConsensusMode))
+	}
+
 	// Validate weight
 	if c.Cluster.Weight < 0 {
 		errors = append(errors, "cluster: weight cannot be negative")

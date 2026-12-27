@@ -71,6 +71,10 @@ func (s *Server) handleZoneActions(w http.ResponseWriter, r *http.Request) {
 
 	// Check if there's a sub-path after the zone name
 	parts := strings.SplitN(zoneName, "/", 2)
+	// Any spelling of the name addresses the zone, on every endpoint (F1014).
+	if parts[0] != "" {
+		parts[0] = strings.ToLower(strings.TrimSuffix(parts[0], ".")) + "."
+	}
 	if len(parts) == 1 || parts[1] == "" {
 		// /api/v1/zones/{name}
 		switch r.Method {

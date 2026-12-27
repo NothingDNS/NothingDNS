@@ -147,6 +147,15 @@ func (h *integratedHandler) resolveChainTarget(w server.ResponseWriter, r *proto
 		}
 		visited[current] = struct{}{}
 		z := h.chainZone(view, current)
+		hosted := ""
+		if z != nil {
+			hosted = z.Origin
+		}
+		if z == nil || view[hosted] != z { // a view's own zone answers for its clients
+			if sz, _ := h.unservedSecondary(current, qtype, hosted); sz != nil {
+				return out // F1015
+			}
+		}
 		if z == nil {
 			out.answers = append(out.answers, h.resolveExternalCNAMETarget(w, r, current, qtype)...)
 			return out

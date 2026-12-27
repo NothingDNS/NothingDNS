@@ -271,6 +271,8 @@ cluster:
     # Windows PowerShell 5.1).
     [System.IO.File]::WriteAllText($Path, $CONFIG, (New-Object System.Text.UTF8Encoding $false))
     Write-Info "Config created at $Path"
+    # It holds auth_secret; files in ProgramData are readable by every user.
+    Protect-CredentialsFile -Path $Path
     # Persist the API auth secret to an Administrators-only file rather than
     # echoing it to stdout, which can leak into terminal scrollback or logs
     # (mirrors install.sh's root-only credentials file).

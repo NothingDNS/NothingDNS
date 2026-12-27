@@ -3126,7 +3126,7 @@ const OpenAPISpec = `{
         ],
         "summary": "Get zone details",
         "x-required-role": "operator",
-        "description": "Requires the operator role. The zone name must match exactly (lowercase, trailing dot).",
+        "description": "Requires the operator role.",
         "parameters": [
           {
             "name": "zone",
@@ -6108,7 +6108,7 @@ const OpenAPISpec = `{
         ],
         "summary": "Add or remove one upstream server",
         "x-required-role": "admin",
-        "description": "Requires the admin role. server must be host:port with a port from 1 to 65535. Private and internal addresses are rejected; host names are resolved and pinned to the first public IP. The resulting server list is persisted to <storage.data_dir>/runtime_overrides.json and re-applied over the config file on reload; a change the config loader would reject (for example removing the last server) is refused with 400 and nothing is changed.",
+        "description": "Requires the admin role. server must be host:port with a port from 1 to 65535. On add, private and internal addresses are rejected and host names are resolved and pinned to the first public IP. The resulting server list is persisted to <storage.data_dir>/runtime_overrides.json and re-applied over the config file on reload; a change the config loader would reject (for example removing the last server) is refused with 400 and nothing is changed.",
         "requestBody": {
           "required": true,
           "content": {

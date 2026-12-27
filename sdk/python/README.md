@@ -318,11 +318,11 @@ print(client.zones.export("example.com"))  # BIND zone-file text
 ```python
 zone = "2.0.192.in-addr.arpa"
 
-preview = client.zones.ptr_bulk(zone, "192.0.2.0/24", "host-{ip}.example.com")
+preview = client.zones.ptr_bulk(zone, "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com")
 print(preview.willAdd, preview.willSkip, preview.willOverride)
 
 result = client.zones.ptr_bulk(
-    zone, "192.0.2.0/24", "host-{ip}.example.com", preview=False, add_a=True
+    zone, "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com", preview=False, add_a=True
 )
 print(result.added, result.addedA)
 ```

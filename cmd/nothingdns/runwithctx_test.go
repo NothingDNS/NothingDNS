@@ -39,7 +39,8 @@ cache:
   enabled: false
 acl:
   rules: []
-`)
+storage:
+  data_dir: ` + filepath.Join(dir, "data") + "\n")
 	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -264,6 +265,14 @@ func TestRunWithContext_SIGHUPReload(t *testing.T) {
 	// the signal — anything below ~500ms risks racing the boot path.
 	time.Sleep(800 * time.Millisecond)
 
+	// A server that did not start reads no signals; waiting for it to take
+	// the second one would never end.
+	select {
+	case err := <-done:
+		t.Fatalf("runWithContext returned before the signal: %v", err)
+	default:
+	}
+
 	// First: SIGHUP — exercises the reload branch in the for-loop body.
 	sigCh <- syscall.SIGHUP
 	// Allow the reload phase to log/recover. Even if the reload fails
@@ -294,7 +303,7 @@ func TestRunWithContext_PIDFileCleanup(t *testing.T) {
 	cfgPath := filepath.Join(dir, "config.yaml")
 	pidPath := filepath.Join(dir, "nothingdns.pid")
 
-	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\n  pid_file: " + pidPath + "\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\n")
+	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\n  pid_file: " + pidPath + "\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\n" + "storage:\n  data_dir: " + filepath.Join(dir, "data") + "\n")
 	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -396,7 +405,7 @@ func TestRunWithContext_InvalidBlocklist(t *testing.T) {
 	// A path that is a directory (not a real URL/file) makes the
 	// blocklist loader error out.
 	badSource := dir // directory is not a blocklist source
-	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\nblocklist:\n  enabled: true\n  files:\n    - " + badSource + "\n  urls: []\nsources: []\n")
+	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\nblocklist:\n  enabled: true\n  files:\n    - " + badSource + "\n  urls: []\nsources: []\n" + "storage:\n  data_dir: " + filepath.Join(dir, "data") + "\n")
 	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -450,7 +459,7 @@ func TestRunWithContext_TransferInitError(t *testing.T) {
 func TestRunWithContext_ClusterRPCError(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.yaml")
-	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\ncluster:\n  enabled: true\n  rpc:\n    enabled: true\n    tls_cert_file: /nonexistent/cert.pem\n    tls_key_file: /nonexistent/key.pem\n")
+	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\ncluster:\n  enabled: true\n  rpc:\n    enabled: true\n    tls_cert_file: /nonexistent/cert.pem\n    tls_key_file: /nonexistent/key.pem\n" + "storage:\n  data_dir: " + filepath.Join(dir, "data") + "\n")
 	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}

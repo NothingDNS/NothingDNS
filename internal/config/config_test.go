@@ -2321,10 +2321,11 @@ func TestValidateCluster(t *testing.T) {
 			name: "valid cluster",
 			config: &Config{
 				Cluster: ClusterConfig{
-					Enabled:    true,
-					GossipPort: 7946,
-					Weight:     50,
-					SeedNodes:  []string{"node1:7946"},
+					Enabled:       true,
+					GossipPort:    7946,
+					Weight:        50,
+					SeedNodes:     []string{"node1:7946"},
+					EncryptionKey: strings.Repeat("a1", 32),
 				},
 			},
 			wantErr: false,
@@ -2808,10 +2809,11 @@ func TestValidateClusterEnabled(t *testing.T) {
 			name: "valid cluster config",
 			config: &Config{
 				Cluster: ClusterConfig{
-					Enabled:    true,
-					GossipPort: 7946,
-					Weight:     100,
-					SeedNodes:  []string{"node1.example.com:7946"},
+					Enabled:       true,
+					GossipPort:    7946,
+					Weight:        100,
+					SeedNodes:     []string{"node1.example.com:7946"},
+					EncryptionKey: strings.Repeat("a1", 32),
 				},
 			},
 			wantErr: false,

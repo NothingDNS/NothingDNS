@@ -64,6 +64,18 @@ To make the host resolve through NothingDNS instead, write
 `nameserver 127.0.0.1` to `/etc/resolv.conf` (NothingDNS must be running and
 `127.0.0.1` must be allowed by `acl` and `allow_recursion`).
 
+### "in use by another NothingDNS process"
+
+**Problem**: The server exits at start with `data directory /var/lib/nothingdns:
+in use by another NothingDNS process`.
+
+**Solution**: Another server runs on the same `storage.data_dir`. Stop it, or
+give each server its own directory. The lock ends with the process that holds
+it; there is no lock file to delete.
+```bash
+pgrep -a nothingdns
+```
+
 ### Viewing Logs
 
 ```bash
@@ -177,7 +189,7 @@ curl http://localhost:8080/health
 dig @localhost example.com
 
 # Check upstream connectivity
-curl http://localhost:8080/api/v1/upstreams/status
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/upstreams
 ```
 
 **Common Causes**:
@@ -205,13 +217,13 @@ upstream:
 **Diagnosis**:
 ```bash
 # Check if zone exists
-curl http://localhost:8080/api/v1/zones
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/zones
 
 # Check blocklist
-curl http://localhost:8080/api/v1/blocklist/status
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/blocklists
 
 # Check RPZ policies
-curl http://localhost:8080/api/v1/rpz/status
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/rpz
 ```
 
 **Common Causes**:
@@ -338,8 +350,8 @@ dnssec:
 **Generate keys manually**:
 ```bash
 # Using dnsctl
-./dnsctl dnssec key generate --zone example.com --ksk
-./dnsctl dnssec key generate --zone example.com --zsk
+./dnsctl dnssec generate-key --zone example.com --type KSK
+./dnsctl dnssec generate-key --zone example.com --type ZSK
 ```
 
 ### NSEC3 Opt-Out Issues
@@ -351,7 +363,7 @@ dnssec:
 dnssec:
   signing:
     nsec3:
-      iterations: 10
+      iterations: 0   # RFC 9276: no extra iterations
       salt: ""
       opt_out: true    # Enable for large delegations
 ```

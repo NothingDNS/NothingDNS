@@ -327,8 +327,8 @@ func (s *ZonesService) Export(ctx context.Context, zone string) (string, error) 
 //
 // zone is the reverse zone, e.g. "2.0.192.in-addr.arpa". cidr is the IPv4
 // CIDR to cover, e.g. "192.0.2.0/24"; ranges larger than a /16 are rejected by
-// the server. pattern is the target hostname template, where "{ip}" is
-// replaced with the address, e.g. "host-{ip}.example.com". opts tunes
+// the server. pattern is the target hostname template, where "[A]" to "[D]"
+// (all required) are the octets of the address, e.g. "host-[A]-[B]-[C]-[D].example.com". opts tunes
 // override/addA/preview (see PTRBulkOptions).
 //
 // The returned PTRBulkResponse carries the planned counters and Changes when

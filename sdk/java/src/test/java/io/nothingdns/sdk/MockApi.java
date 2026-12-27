@@ -188,8 +188,8 @@ final class MockApi {
                         {
                           "preview": true, "total": 256, "willAdd": 256, "willAddA": 0,
                           "willSkip": 0, "willOverride": 0,
-                          "changes": [{"name": "1", "type": "PTR", "ttl": 300,
-                                       "data": "host-192-0-2-1.example.com", "action": "add"}]
+                          "changes": [{"ip": "192.0.2.1", "ptrName": "host-192-0-2-1.example.com", "action": "add",
+                                       "ptrExist": true, "oldPtr": "old.example.com.", "revRecord": "1"}]
                         }""");
                 return;
             case "/api/v1/zones/transfers":

@@ -244,7 +244,7 @@ fmt.Println(export)
 _, err = client.Zones.Reload(ctx, "example.com")
 slaves, err := client.Zones.Transfers(ctx)
 preview := true
-resp, err := client.Zones.PTRBulk(ctx, "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-{ip}.example.com", &nothingdns.PTRBulkOptions{Preview: &preview})
+resp, err := client.Zones.PTRBulk(ctx, "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com", &nothingdns.PTRBulkOptions{Preview: &preview})
 fmt.Println(resp.WillAdd, len(resp.Changes))
 lookup, err := client.Zones.PTR6Lookup(ctx, "8.b.d.0.1.0.0.2.ip6.arpa", "2001:db8::1")
 ```

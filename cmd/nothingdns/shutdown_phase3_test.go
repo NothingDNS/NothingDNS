@@ -75,7 +75,7 @@ func writeMinimalShutdownConfig(t *testing.T, shutdownTimeout string) string {
 	t.Helper()
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.yaml")
-	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\nshutdown_timeout: " + shutdownTimeout + "\n")
+	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\nshutdown_timeout: " + shutdownTimeout + "\nstorage:\n  data_dir: " + filepath.Join(dir, "data") + "\n")
 	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}

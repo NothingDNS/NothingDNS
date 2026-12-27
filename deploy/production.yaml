@@ -1,6 +1,9 @@
 # NothingDNS Production Environment Configuration
 # For live deployment. Review all settings before deploying.
 # Usage: ./nothingdns --config deploy/production.yaml
+#
+# ${NAME} values come from the environment. With deploy/nothingdns.service, put
+# them into /etc/nothingdns/nothingdns.env (root only), one NAME=value per line.
 
 server:
   port: 53
@@ -84,7 +87,7 @@ metrics:
 
 dnssec:
   enabled: true
-  trust_anchor: "/etc/nothingdns/trust-anchors/dnssec-root.key"
+  trust_anchor: ""                          # Empty: the built-in IANA root keys
   ignore_time: false
   require_dnssec: false                     # Enforce if all zones are signed
 
@@ -92,18 +95,25 @@ storage:
   data_dir: /var/lib/nothingdns             # Persistent API-created zones and IXFR journals
   encryption_key: "${NOTHINGDNS_STORAGE_ENCRYPTION_KEY}"
 
+# For several nodes, set enabled: true and list the same members on each node.
 cluster:
-  enabled: true
-  node_id: ""                               # Set via env: NOTHINGDNS_NODE_ID
-  bind_addr: ""                             # Set via env: NOTHINGDNS_BIND_ADDR
+  enabled: false
+  node_id: "ns1"                            # Distinct on every node
+  bind_addr: "10.0.0.1"                     # This node's address
   gossip_port: 7946
   region: "production"
   zone: "production"
   weight: 100
-  seed_nodes: []                            # Set via env: NOTHINGDNS_SEED_NODES
   cache_sync: true
   consensus_mode: raft
   data_dir: /var/lib/nothingdns/cluster
+  peers:
+    - node_id: "ns1"
+      addr: "10.0.0.1:7946"
+    - node_id: "ns2"
+      addr: "10.0.0.2:7946"
+    - node_id: "ns3"
+      addr: "10.0.0.3:7946"
   encryption_key: "${NOTHINGDNS_CLUSTER_ENCRYPTION_KEY}"
   snapshot_encryption_key: "${NOTHINGDNS_CLUSTER_SNAPSHOT_ENCRYPTION_KEY}"
 
@@ -117,35 +127,17 @@ transfer:
   allow_list: []
   require_tsig: false
 
-# Strict ACL - only allow known networks
+# Only these networks may query; every other client is refused. No `types`: a
+# list would refuse every type it leaves out (HTTPS, CAA, ...).
 acl:
   - name: "production-trusted"
     action: allow
     networks:
+      - 127.0.0.0/8
+      - ::1/128
       - 10.0.0.0/8
       - 172.16.0.0/12
       - 192.168.0.0/16
-    types:
-      - A
-      - AAAA
-      - CNAME
-      - MX
-      - TXT
-      - SRV
-      - NS
-      - SOA
-      - PTR
-      - DNSKEY
-      - DS
-      - NSEC
-      - NSEC3
-      - RRSIG
-  - name: "production-blocked"
-    action: deny
-    networks:
-      - 0.0.0.0/0
-    types:
-      - ANY
 
 # Memory limit - set based on expected load
 memory_limit_mb: 2048                       # 2GB default, adjust as needed

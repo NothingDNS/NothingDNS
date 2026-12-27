@@ -5,7 +5,13 @@
 set -euo pipefail
 
 HOST="${1:-localhost:8080}"
-METRICS_URL="${NOTHINGDNS_METRICS_URL:-http://localhost:9153/metrics}"
+# DNS and metrics are checked on the host given above.
+NAME="${HOST%:*}"
+METRICS_URL="${NOTHINGDNS_METRICS_URL:-http://$NAME:9153/metrics}"
+DNS_SERVER="${NOTHINGDNS_DNS_SERVER:-$NAME}"
+DNS_SERVER="${DNS_SERVER#[}"
+DNS_SERVER="${DNS_SERVER%]}"
+DNS_PORT="${NOTHINGDNS_DNS_PORT:-53}"
 FAILED=0
 
 echo "Running NothingDNS health checks on $HOST..."
@@ -32,7 +38,7 @@ fi
 echo -n "DNS Query: "
 if command -v dig &> /dev/null; then
     # dig succeeds for SERVFAIL and REFUSED as well; only an address counts.
-    if [ -n "$(dig @localhost +short "${NOTHINGDNS_CHECK_NAME:-example.com}" A 2>/dev/null | grep -v '^;')" ]; then
+    if dig "@$DNS_SERVER" -p "$DNS_PORT" +tries=1 +time=3 +short "${NOTHINGDNS_CHECK_NAME:-example.com}" A 2>/dev/null | grep -v '^;' >/dev/null; then
         echo "OK"
     else
         echo "FAIL"
@@ -43,6 +49,7 @@ else
 fi
 
 # 4. API auth (optional — requires real credentials, never a hardcoded default)
+# Use an account of its own: a login ends the other sessions of that user.
 echo -n "API Auth: "
 NOTHINGDNS_USER="${NOTHINGDNS_USER:-}"
 NOTHINGDNS_PASS="${NOTHINGDNS_PASS:-}"

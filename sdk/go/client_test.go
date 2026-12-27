@@ -196,7 +196,7 @@ func TestPTRBulkPreviewWireKeysAndDecoding(t *testing.T) {
 	c := newTestClient(t, m)
 	ctx := context.Background()
 
-	preview, err := c.Zones.PTRBulk(ctx, "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-{ip}.example.com",
+	preview, err := c.Zones.PTRBulk(ctx, "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com",
 		&PTRBulkOptions{AddA: boolPtr(false), Preview: boolPtr(true)})
 	wantNoError(t, err)
 	wantEqual(t, "preview flag", preview.Preview, true)
@@ -204,18 +204,18 @@ func TestPTRBulkPreviewWireKeysAndDecoding(t *testing.T) {
 	if len(preview.Changes) != 1 {
 		t.Fatalf("changes: got %d entries, want 1", len(preview.Changes))
 	}
-	wantEqual(t, "change data", preview.Changes[0].Data, "host-192-0-2-1.example.com")
-	wantEqual(t, "change action", preview.Changes[0].Action, "add")
+	wantEqual(t, "change", preview.Changes[0], PTRChange{IP: "192.0.2.1", PTRName: "host-192-0-2-1.example.com", Action: "add",
+		PTRExist: true, OldPTR: "old.example.com.", RevRecord: "1"})
 
 	// The request keeps the wire's camelCase keys.
 	wantEqual(t, "request body", bodyJSON(t, m.last()),
-		`{"addA":false,"cidr":"192.0.2.0/24","pattern":"host-{ip}.example.com","preview":true}`)
+		`{"addA":false,"cidr":"192.0.2.0/24","pattern":"host-[A]-[B]-[C]-[D].example.com","preview":true}`)
 
 	// Without options only cidr and pattern travel; nil pointers are omitted.
-	_, err = c.Zones.PTRBulk(ctx, "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-{ip}.example.com", nil)
+	_, err = c.Zones.PTRBulk(ctx, "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com", nil)
 	wantNoError(t, err)
 	wantEqual(t, "request body without options", bodyJSON(t, m.last()),
-		`{"cidr":"192.0.2.0/24","pattern":"host-{ip}.example.com"}`)
+		`{"cidr":"192.0.2.0/24","pattern":"host-[A]-[B]-[C]-[D].example.com"}`)
 }
 
 func TestPTR6LookupSendsIPQueryParam(t *testing.T) {

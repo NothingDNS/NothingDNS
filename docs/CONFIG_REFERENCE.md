@@ -94,6 +94,7 @@ DNS dinleyicileri ve yönetim arayüzleri.
 |---|---|---|---|---|
 | `bind` | `[]string` | `["0.0.0.0", "::"]` | hayır | Dinleme adresleri (IPv4 + IPv6) |
 | `port` | int | `53` | hayır | UDP/TCP DNS portu |
+| `udp_bind` / `tcp_bind` | `[]string` | `bind` | hayır | UDP ya da TCP için ayrı dinleme adresleri |
 | `udp_workers` | int | `0` (auto: NumCPU\*4) | hayır | UDP worker sayısı |
 | `udp_listeners` | int | `0` (auto) | hayır | Adres başına `SO_REUSEPORT` UDP soket sayısı. `0` = otomatik: en az 4 CPU'lu Linux'ta 4, aksi halde 1; `1` tek soketi zorlar. İstemci başına sınır (`udp_rate_per_ip`) soket başınadır |
 | `tcp_workers` | int | `0` (auto: NumCPU\*2) | hayır | TCP worker sayısı |
@@ -125,6 +126,15 @@ DNS dinleyicileri ve yönetim arayüzleri.
 | `http.dows_path` | string | `/dns-ws` | hayır | DoWS yolu |
 | `http.odoh_enabled` | bool | `false` | hayır | Oblivious DoH (RFC 9230) |
 | `http.odoh_path` | string | `/odoh` | hayır | ODoH yolu |
+| `http.odoh_kem` / `odoh_kdf` / `odoh_aead` | int | `odoh` bölümündeki değerler | hayır | ODoH target'ın HPKE kimlikleri (bkz. `odoh`) |
+| `http.auth_token_role` | string | `viewer` | hayır | `auth_token` ile gelen isteklerin rolü: `admin`, `operator` ya da `viewer` |
+| `http.token_persistence_path` | string | "" | hayır | Oturumların şifreli saklandığı dosya; boşsa yeniden başlatma tüm oturumları kapatır. `auth_secret` de tanımlı olmalıdır |
+| `http.max_sessions_per_user` | int | `0` (sınırsız) | hayır | Kullanıcı başına eşzamanlı oturum sınırı. Yeni bir giriş o kullanıcının önceki oturumlarını zaten kapatır |
+| `http.trusted_proxies` | `[]string` | `[]` | hayır | İstemci adresi başlığına güvenilecek ters vekil sunucuların CIDR'ları. Boşsa başlık yok sayılır. Aynı makinedeki bir vekilin arkasında mutlaka tanımlayın: yoksa her istemci `127.0.0.1` görünür, yerel makineye özel ilk yönetici oluşturma uç noktası dışarı açılır ve giriş kilidi herkesi birden etkiler |
+| `http.api_rate_limit` | int | `0` (= 600) | hayır | İstemci IP'si başına, bir penceredeki en fazla `/api/` isteği |
+| `http.api_rate_window_secs` | int | `0` (= 60) | hayır | Bu pencerenin uzunluğu (saniye) |
+| `pid_file` | string | "" | hayır | PID dosyası; kapanışta silinir |
+| `systemd_notify` | string | "" | hayır | `READY=1` gönderilecek systemd soketinin yolu (`Type=notify` birimleri için). Paketteki birim `Type=simple`'dır ve buna gerek duymaz |
 
 ## `resolution`
 
@@ -272,6 +282,15 @@ bir üst zone gerekir (bkz. SPECIFICATION §6.2.2).
 | `zone` | string | "" | hayır | AZ etiketi |
 | `weight` | int | `100` | hayır | Cluster yük ağırlığı |
 | `seed_nodes` | []string | `[]` | hayır | Bootstrap için seed listesi (`addr:port`) |
+| `consensus_mode` | string | `raft` | hayır | `raft` ya da `swim`; başka bir değer hatadır |
+| `peers` | []object | `[]` | hayır | Raft üyeleri (`node_id`, `addr`). `raft` modunda zorunludur |
+| `encryption_key` | string | "" | hayır | Node'lar arası trafiğin AES-256 anahtarı (64 hex karakter), her node'da aynı. `allow_insecure` yoksa zorunludur |
+| `allow_insecure` | bool | `false` | hayır | Kümeyi `encryption_key` olmadan başlatır. Yalnızca geliştirme için: şifresiz trafikte bölge değişiklikleri taklit edilebilir |
+| `snapshot_encryption_key` | string | "" | hayır | Diskteki Raft snapshot'larını şifreler (64 hex karakter); `encryption_key`'den farklı olmalıdır |
+| `rpc.enabled` | bool | `false` | hayır | Raft RPC trafiği için TLS |
+| `rpc.tls_cert_file` / `rpc.tls_key_file` | string | "" | hayır | Bu node'un sertifikası ve anahtarı |
+| `rpc.tls_ca_cert_file` | string | "" | hayır | Karşı node'ları doğrulayan CA; `rpc.enabled` ile birlikte zorunludur |
+| `rpc.min_tls_version` | int | `12` | hayır | En düşük TLS sürümü (`12` ya da `13`) |
 | `cache_sync` | bool | `true` | hayır | Cache invalidation'ı node'lar arası yay |
 | `dns_advertise_addr` | string | "" | hayır (yeniden başlatma gerekir: node kimliğinin parçasıdır, cluster başlarken Raft katmanına verilir ve leader tarafından Raft mesajlarıyla duyurulur; türetildiği `tcp_bind`/`bind` dinleyicileri de reload'da değişmez) | Bu node'un cluster'a duyurduğu DNS TCP adresi (`host:port`, joker olmayan host, port 1-65535). Boşsa ilk somut `server.tcp_bind`/`bind` adresi kullanılır; yalnızca joker bind (`0.0.0.0`/`::`) varsa hiçbir adres duyurulmaz. Raft modunda `forward_updates` açık follower'lar imzalı UPDATE'leri leader'ın bu adresine yönlendirir |
 | `forward_updates` | bool | `false` | evet | Raft modunda follower'ın, sunduğu bir zone için aldığı TSIG imzalı RFC 2136 UPDATE'i leader'a yönlendirmesi (RFC 2136 §6). `false` (varsayılan, BIND gibi): follower `REFUSED` döner; istemci UPDATE'i leader'a göndermelidir. **Uyarı:** leader yönlendirilen UPDATE'i follower'ın adresinden görür; leader'daki `transfer.tsig_keys[].allowed_cidrs` ve ACL denetimleri istemcinin değil follower'ın adresine uygulanır — CIDR kısıtlı anahtarlar follower adreslerini de içermelidir. Raft modunda `true` iken node bir DNS adresi duyurabilmelidir (`dns_advertise_addr` veya somut, joker olmayan `server.tcp_bind`/`bind`), aksi halde yapılandırma doğrulama hatasıdır. Tüm node'larda aynı değer önerilir |
@@ -598,6 +617,7 @@ Düşük priority önce çalışır; `files` altındaki düz dosyalarda listede 
 |---|---|---|---|---|
 | `enabled` | bool | `false` | evet | GeoIP-based yanıt seçimi |
 | `mmdb_file` | string | — | evet | MaxMind MMDB dosya yolu |
+| `rules` | []object | `[]` | evet | `domain`, `type`, `default` (eşleşme yoksa verilen değer) ve `records` (ülke kodu → değer) |
 
 ## `idna`
 
@@ -643,11 +663,60 @@ hiçbir kurala uymaz (kural varsa `REFUSED`).
 | `kdf` | int | `1` | hayır | HPKE KDF — yalnızca `1` (HKDF-SHA256) destekleniyor |
 | `aead` | int | `1` | hayır | HPKE AEAD (RFC 9180 kimlikleri) — `1` (AES-128-GCM, varsayılan) veya `2` (AES-256-GCM). `3` (ChaCha20-Poly1305) desteklenmiyor. |
 
+## `storage`
+
+| Alan | Tip | Varsayılan | Hot-reload | Açıklama |
+|---|---|---|---|---|
+| `data_dir` | string | `zone_dir`, o da boşsa çalışma dizini | hayır | Kalıcı veriler (SPECIFICATION §13.3). Aynı dizini yalnızca bir sunucu kullanabilir; ikincisi başlamaz |
+| `encryption_key` | string | "" | hayır | `data.db` dosyasını AES-256-GCM ile şifreler (64 hex karakter). Anahtar kaybolursa veriler okunamaz; `cluster` anahtarlarından farklı olmalıdır |
+
+## `rrl`
+
+İstemci (IPv4 adresi ya da IPv6 /64) başına sorgu sınırı.
+
+| Alan | Tip | Varsayılan | Hot-reload | Açıklama |
+|---|---|---|---|---|
+| `enabled` | bool | `false` | evet | Sınırlamayı etkinleştir |
+| `rate` | int | `5` | evet | Saniyedeki sorgu sayısı |
+| `burst` | int | `20` | evet | Kısa süreli fazla sorgu payı |
+| `max_buckets` | int | `10000` | evet | İzlenen en fazla istemci sayısı |
+
+## `dns64`
+
+| Alan | Tip | Varsayılan | Hot-reload | Açıklama |
+|---|---|---|---|---|
+| `enabled` | bool | `false` | evet | A kayıtlarından AAAA üretimi (RFC 6147) |
+| `prefix` | string | `64:ff9b::` | evet | NAT64 öneki |
+| `prefix_len` | int | `96` | evet | Önek uzunluğu |
+| `exclude_nets` | []string | `[]` | evet | AAAA üretilmeyecek IPv4 ağları |
+
+## `dso`
+
+DNS Stateful Operations (RFC 8490), TCP ve TLS üzerinde.
+
+| Alan | Tip | Varsayılan | Hot-reload | Açıklama |
+|---|---|---|---|---|
+| `enabled` | bool | `false` | hayır | DSO oturumları |
+| `session_timeout` | duration | `10m` | hayır | Boştaki oturumun süresi |
+| `heartbeat_interval` | duration | `1m` | hayır | Keepalive aralığı |
+| `max_sessions` | int | `10000` | hayır | En fazla oturum |
+
+## `mdns`
+
+| Alan | Tip | Varsayılan | Hot-reload | Açıklama |
+|---|---|---|---|---|
+| `enabled` | bool | `false` | hayır | mDNS yanıtlayıcı |
+| `hostname` | string | "" | hayır | Yanıt verilecek ad |
+| `multicast_ip` / `port` | string / int | `224.0.0.251` / `5353` | hayır | Dinlenen adres |
+| `browser` | bool | `false` | hayır | Servis keşfi |
+
 ## Üst Seviye Alanlar
 
 | Alan | Tip | Varsayılan | Hot-reload | Açıklama |
 |---|---|---|---|---|
 | `memory_limit_mb` | int | `0` | hayır | Bellek üst sınırı (0 = sınırsız). Heap kullanımı 10 saniyede bir ölçülür: %80'e ulaşınca cache'in yarısı bir kez atılır, %95'e ulaşınca cache tamamen boşaltılır; boşaltma kullanımı düşürdüyse ve cache yeniden dolup sınırı aşarsa tekrarlanır |
+| `zonemd` | bool | `false` | hayır | Her bölge için ZONEMD özeti (RFC 8976) hesaplanır ve AXFR'ye eklenir |
+| `catalog`, `yang` | bölüm | kapalı | — | Çalışan sunucuya bağlı değildir; `enabled: true` doğrulama hatasıdır |
 | `shutdown_timeout` | duration | `30s` | evet (kapanış anında son yüklenen config'ten okunur) | Graceful shutdown'da in-flight sorgu için bekleme süresi |
 
 ## Tam Örnek

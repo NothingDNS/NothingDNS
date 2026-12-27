@@ -506,6 +506,19 @@ func authoritativeStage(h *integratedHandler) Stage {
 		}
 		h.zonesMu.RUnlock()
 
+		hosted := ""
+		if len(matchedZones) > 0 {
+			hosted = matchedZones[0].name
+		}
+		if sz, name := h.unservedSecondary(q.qname, q.qtype, hosted); sz != nil {
+			code, text := uint16(protocol.EDENotReady), "secondary zone "+name+" is not transferred yet"
+			if sz.Expired() {
+				code, text = protocol.EDEInvalidData, "secondary zone "+name+" has expired"
+			}
+			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, code, text)
+			return true, nil
+		}
+
 		for i, m := range matchedZones {
 			if dsAnsweredByParent(q.qtype, q.qname, m.name, i < len(matchedZones)-1) {
 				continue // F383

@@ -194,6 +194,13 @@ public sealed class User
     /// <summary>Gets or sets when the account was last modified.</summary>
     [JsonPropertyName("updated_at")]
     public string? UpdatedAt { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the account is defined in the server's config file (set by the
+    /// user list). It can only be changed there; the API answers 409.
+    /// </summary>
+    [JsonPropertyName("config_defined")]
+    public bool ConfigDefined { get; set; }
 }
 
 /// <summary>One entry of the server's role table.</summary>
@@ -396,28 +403,48 @@ public sealed class SlaveZone
     public long Records { get; set; }
 }
 
-/// <summary>One record the bulk PTR generator would create or change.</summary>
+/// <summary>One address of a bulk PTR preview.</summary>
 public sealed class PtrChange
 {
-    /// <summary>Gets or sets the owner name of the PTR record.</summary>
-    [JsonPropertyName("name")]
-    public string Name { get; set; } = string.Empty;
+    /// <summary>Gets or sets the address.</summary>
+    [JsonPropertyName("ip")]
+    public string Ip { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the record type.</summary>
-    [JsonPropertyName("type")]
-    public string Type { get; set; } = string.Empty;
+    /// <summary>Gets or sets the host name the PTR record points to.</summary>
+    [JsonPropertyName("ptrName")]
+    public string PtrName { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the record TTL in seconds.</summary>
-    [JsonPropertyName("ttl")]
-    public long Ttl { get; set; }
+    /// <summary>Gets or sets the owner of the A record, with addA.</summary>
+    [JsonPropertyName("aName")]
+    public string? AName { get; set; }
 
-    /// <summary>Gets or sets the record data.</summary>
-    [JsonPropertyName("data")]
-    public string Data { get; set; } = string.Empty;
+    /// <summary>Gets or sets the zone that receives the A record, with addA.</summary>
+    [JsonPropertyName("aZone")]
+    public string? AZone { get; set; }
 
-    /// <summary>Gets or sets the action the generator would take: add, skip or override.</summary>
+    /// <summary>Gets or sets what the generator would do: add, skip or override.</summary>
     [JsonPropertyName("action")]
     public string Action { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether the address already has a PTR record.</summary>
+    [JsonPropertyName("ptrExist")]
+    public bool PtrExist { get; set; }
+
+    /// <summary>Gets or sets whether the A record already exists.</summary>
+    [JsonPropertyName("aExist")]
+    public bool AExist { get; set; }
+
+    /// <summary>Gets or sets the present target of an existing PTR record.</summary>
+    [JsonPropertyName("oldPtr")]
+    public string? OldPtr { get; set; }
+
+    /// <summary>Gets or sets the present address of an existing A record.</summary>
+    [JsonPropertyName("oldA")]
+    public string? OldA { get; set; }
+
+    /// <summary>Gets or sets the owner name of the PTR record, relative to the zone.</summary>
+    [JsonPropertyName("revRecord")]
+    public string RevRecord { get; set; } = string.Empty;
 }
 
 /// <summary>

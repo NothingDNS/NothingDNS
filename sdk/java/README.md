@@ -322,13 +322,13 @@ System.out.println(client.zones().export("example.com"));
 // Reverse DNS
 var preview = client.zones().ptrBulkPreview("2.0.192.in-addr.arpa",
                                            "192.0.2.0/24",
-                                           "host-{ip}.example.com",
+                                           "host-[A]-[B]-[C]-[D].example.com",
                                            false, false);
 System.out.println(preview.getWillAdd() + " PTR records would be added");
 
 var applied = client.zones().ptrBulk("2.0.192.in-addr.arpa",
                                      "192.0.2.0/24",
-                                     "host-{ip}.example.com",
+                                     "host-[A]-[B]-[C]-[D].example.com",
                                      false, true);
 System.out.println(applied.getAdded() + " added, " + applied.getAddedA() + " A records");
 

@@ -40,7 +40,6 @@ services:
 
     # environment:
     #   TZ: "UTC"
-    #   NOTHINGDNS_CONFIG: /etc/nothingdns/nothingdns.yaml
 
     volumes:
       # Persistent state: zone database, IXFR journals, dashboard users.
@@ -116,10 +115,12 @@ services:
   #     - "853:853/tcp"
   #     - "443:443/tcp"
   #     - "8081:8080/tcp"
+  #   command: ["--config", "/etc/nothingdns/nothingdns-node2.yaml"]
   #   environment:
-  #     NOTHINGDNS_CONFIG: /etc/nothingdns/nothingdns-node2.yaml
+  #     NOTHINGDNS_CLUSTER_ENCRYPTION_KEY: ${NOTHINGDNS_CLUSTER_ENCRYPTION_KEY}
+  #     NOTHINGDNS_METRICS_AUTH_TOKEN: ${NOTHINGDNS_METRICS_AUTH_TOKEN}
   #   volumes:
-  #     - ./config-node2.yaml:/etc/nothingdns/nothingdns-node2.yaml:ro
+  #     - ./deploy/config-node2.yaml:/etc/nothingdns/nothingdns-node2.yaml:ro
   #     - ./zones:/etc/nothingdns/zones:ro
   #     - nothingdns-data2:/data
   #   networks:

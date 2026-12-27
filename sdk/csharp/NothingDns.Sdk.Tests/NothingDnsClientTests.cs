@@ -366,21 +366,25 @@ public sealed class NothingDnsClientTests
         await using var client = mock.CreateClient();
 
         var preview = await client.Zones.PtrBulkAsync(
-            "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-{ip}.example.com");
+            "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com");
 
         Assert.Equal("POST", mock.Last.Method);
         Assert.Equal("/api/v1/zones/2.0.192.in-addr.arpa/ptr-bulk", mock.Last.Path);
         // The result decodes the wire's camelCase keys.
         Assert.True(preview.Preview);
         Assert.Equal(256, preview.WillAdd);
-        Assert.Equal("host-192-0-2-1.example.com", preview.Changes[0].Data);
+        Assert.Equal("host-192-0-2-1.example.com", preview.Changes[0].PtrName);
+        Assert.Equal("192.0.2.1", preview.Changes[0].Ip);
+        Assert.True(preview.Changes[0].PtrExist);
+        Assert.Equal("old.example.com.", preview.Changes[0].OldPtr);
+        Assert.Equal("1", preview.Changes[0].RevRecord);
         // The request keeps the wire's camelCase keys.
         Assert.True(
             JsonNode.DeepEquals(
                 new JsonObject
                 {
                     ["cidr"] = "192.0.2.0/24",
-                    ["pattern"] = "host-{ip}.example.com",
+                    ["pattern"] = "host-[A]-[B]-[C]-[D].example.com",
                     ["override"] = false,
                     ["addA"] = false,
                     ["preview"] = true,

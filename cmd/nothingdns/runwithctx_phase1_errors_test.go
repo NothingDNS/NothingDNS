@@ -158,15 +158,13 @@ func runPhase1Error(cfg *config.Config, timeout time.Duration) error {
 	case err := <-done:
 		return err
 	case <-time.After(timeout):
-		select {
-		case sigCh <- syscall.SIGTERM:
-		default:
-		}
+		sigCh <- syscall.SIGTERM // buffered
+		// A server left behind reads the next test's signal, so wait for it.
 		select {
 		case err := <-done:
 			return err
-		case <-time.After(2 * time.Second):
-			return nil
+		case <-time.After(60 * time.Second):
+			panic("runWithContext did not return within 60s after SIGTERM")
 		}
 	}
 }

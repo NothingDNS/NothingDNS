@@ -304,8 +304,8 @@ public final class ZonesResource extends ApiResource {
      *
      * @param zone     the reverse zone, e.g. {@code 2.0.192.in-addr.arpa}
      * @param cidr     the IPv4 CIDR to cover; ranges larger than a /16 are rejected
-     * @param pattern  the target hostname template; {@code {ip}} is replaced with
-     *                 the address, e.g. {@code host-{ip}.example.com}
+     * @param pattern  the target hostname template; {@code [A]} to {@code [D]}
+     *                 (all required) are the octets of the address, e.g. {@code host-[A]-[B]-[C]-[D].example.com}
      * @param override replace records that already exist instead of skipping
      * @param addA     also create the matching A records (forward-confirmed PTR)
      * @return the planned changes

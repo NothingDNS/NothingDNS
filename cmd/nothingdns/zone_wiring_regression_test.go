@@ -46,7 +46,7 @@ func TestSlaveZone_ExpiredZoneNotServed(t *testing.T) {
 	}
 	clk.set(exp)
 	for _, q := range []string{"www.example.com.", "alias.example.com."} {
-		if got, want := slaveServingAnswer(h, q), "rcode=REFUSED aa=false"; got != want {
+		if got, want := slaveServingAnswer(h, q), "rcode=SERVFAIL aa=false"; got != want {
 			t.Fatalf("F447 expired zone %s: got %q, want %q", q, got, want)
 		}
 	}

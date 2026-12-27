@@ -55,14 +55,8 @@ Any other sub-path under `/zones/{zone}/` returns `404 {"error":"Not found"}`.
 ## Zone names, persistence and clustering
 
 **Zone names in paths.** Zones are stored lowercase with a trailing dot
-(`example.com.`). Use that exact form in paths.
+(`example.com.`). Paths accept any spelling (`example.com`, `Example.com.`).
 
-- `GET /zones/{zone}`, `POST /zones/{zone}/ptr-bulk` and
-  `GET /zones/{zone}/ptr6-lookup` look the name up **exactly**: `example.com`
-  (no dot) or `Example.com.` returns 404.
-- `DELETE /zones/{zone}`, `POST /zones/reload?zone=`, the `/records` and
-  `/soa` endpoints and `/export` normalise the name (lowercase, trailing dot added), so
-  `example.com` also works there.
 - A zone name that is itself `reload` or `transfers` cannot be addressed with
   `GET /zones/{zone}` because those paths are separate routes.
 
@@ -121,7 +115,7 @@ curl -s http://127.0.0.1:8080/api/v1/zones -H "Authorization: Bearer $TOKEN"
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `zones` | array | Zone summaries, in no particular order |
+| `zones` | array | Zone summaries, sorted by name |
 | `zones[].name` | string | Zone origin (lowercase, trailing dot) |
 | `zones[].serial` | uint32 | SOA serial (0 when the zone has no SOA) |
 | `zones[].records` | int | Number of records, including SOA and NS |
@@ -193,7 +187,7 @@ The SOA gets serial `1`. The timers follow the rules of
 
 ## GET /zones/{zone}
 
-Zone details. The name must match exactly (lowercase, trailing dot).
+Zone details.
 
 ### Request
 
@@ -235,7 +229,7 @@ curl -s http://127.0.0.1:8080/api/v1/zones/example.com. -H "Authorization: Beare
 
 | Status | Error | Cause |
 |--------|-------|-------|
-| `404` | `Zone example.com not found` | Unknown zone, or the name was not given in exact form |
+| `404` | `Zone example.com. not found` | Unknown zone |
 
 ---
 
@@ -678,7 +672,7 @@ Send the same body with `"preview": false` (or without `preview`).
 
 ### Path parameter
 
-`{zone}` must be the exact name of an existing `in-addr.arpa.` zone, such as
+`{zone}` must be the name of an existing `in-addr.arpa.` zone, such as
 `2.0.192.in-addr.arpa.` for a /24.
 
 ### Request fields
@@ -764,7 +758,7 @@ Created records have TTL 3600.
 | `400` | `zone ... is not a reverse DNS zone (.in-addr.arpa)` | Not a reverse zone |
 | `400` | `CIDR network 198.51.100.0 does not belong to reverse zone 2.0.192.in-addr.arpa.` | Range outside the zone |
 | `400` | `CIDR prefix /16 is too small for zone ... (minimum /24)` | Range wider than the zone |
-| `404` | `Zone 2.0.192.in-addr.arpa. not found` | Unknown zone (exact name required) |
+| `404` | `Zone 2.0.192.in-addr.arpa. not found` | Unknown zone |
 | `500` | `Failed to delete existing PTR record: ...` | Override failed part-way; earlier changes stay applied |
 
 ---
@@ -828,7 +822,7 @@ curl -s "http://127.0.0.1:8080/api/v1/zones/8.b.d.0.1.0.0.2.ip6.arpa./ptr6-looku
 | `400` | `IP parameter is required` | Missing `ip` |
 | `400` | `Invalid IPv6 address` | Not an IPv6 address |
 | `400` | `Zone is not an IPv6 reverse zone (must end with ip6.arpa.)` | Wrong zone type |
-| `404` | `Zone ... not found` | Unknown zone (exact name required) |
+| `404` | `Zone ... not found` | Unknown zone |
 
 ---
 

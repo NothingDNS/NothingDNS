@@ -341,8 +341,8 @@ class ZonesResource(_Namespace):
             zone: Reverse zone, e.g. ``2.0.192.in-addr.arpa``.
             cidr: IPv4 CIDR to cover, e.g. ``192.0.2.0/24``. Ranges larger
                 than ``/16`` are rejected by the server.
-            pattern: Target hostname template; ``{ip}`` is replaced with the
-                address, e.g. ``host-{ip}.example.com``.
+            pattern: Target hostname template; ``[A]`` to ``[D]`` (all required) are the
+                octets of the address, e.g. ``host-[A]-[B]-[C]-[D].example.com``.
             override: Replace records that already exist instead of skipping them.
             add_a: Also create the matching A records (forward-confirmed PTR).
             preview: When True — the default — nothing is written and the

@@ -151,7 +151,7 @@ installed_data=1
 
 completed=1
 echo "Restore complete. Validate config and start NothingDNS:"
-echo "  nothingdns -config ${CONFIG_FILE} -validate-production-config"
+echo "  nothingdns -config ${CONFIG_FILE} -validate-config"
 if [[ -n "${config_backup}${zones_backup}${data_backup}" ]]; then
     echo "Pre-restore targets were retained until validation succeeds:"
     [[ -z "${config_backup}" ]] || echo "  ${config_backup}"

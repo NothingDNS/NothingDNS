@@ -129,7 +129,7 @@ groups:
   - name: nothingdns
     rules:
       - alert: NothingDNSDown
-        expr: up{job="nothingdns"} == 0
+        expr: up{job="nothingdns"} == 0  # job name of your scrape config
         for: 2m
         labels:
           severity: critical
@@ -411,28 +411,34 @@ curl -H "Authorization: Bearer $TOKEN" \
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8080/api/v1/cluster/nodes | jq
 
-# Node health
-curl -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/cluster/nodes/node-1/metrics | jq
+# This node's own metrics (listener of metrics.bind)
+curl -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:9153/metrics
 ```
 
 ### Adding a Node
 
-```bash
-# On new node, configure seed nodes
+Raft (`consensus_mode: raft`, the default): add the new member to `peers` in the
+configuration of **every** node, then restart the nodes one at a time and wait
+until `GET /api/v1/cluster/status` is healthy again before the next one. `peers`
+is read only at start.
+
+SWIM (`consensus_mode: swim`): only the new node needs configuration.
+
+```yaml
 cluster:
   enabled: true
+  consensus_mode: swim
   node_id: "node-4"
   seed_nodes:
     - 172.28.0.10:7946
     - 172.28.0.11:7946
-  encryption_key: "YOUR_32_BYTE_KEY"
+  encryption_key: "<the cluster's key: 64 hex characters>"
+```
 
-# Start new node
+```bash
 sudo systemctl start nothingdns
 
-# Verify from seed node
-sleep 5
+# Verify from another node
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8080/api/v1/cluster/nodes | jq '.nodes | length'
 ```
@@ -440,27 +446,18 @@ curl -H "Authorization: Bearer $TOKEN" \
 ### Removing a Node
 
 ```bash
-# Graceful leave (from the node itself)
+# Drain and leave, on the node itself. A node cannot remove another one.
 dnsctl cluster leave
-
-# Or force remove (from any node)
-curl -X DELETE -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/cluster/nodes/node-3
-
-# Verify
-curl -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/cluster/nodes | jq '.nodes | length'
+sudo systemctl stop nothingdns
 ```
+
+With Raft, also remove it from `peers` on the remaining nodes and restart them
+one at a time; until then it counts for the majority.
 
 ### Cache Invalidation
 
 ```bash
-# Invalidate specific domain across cluster
-curl -X POST -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/cache/invalidate \
-  -d '{"qname":"example.com","qtype":"A"}'
-
-# Flush entire cache across cluster
+# Empties the whole cache. There is no call for a single name.
 curl -X POST -H "Authorization: Bearer $TOKEN" \
   http://localhost:8080/api/v1/cache/flush
 ```
@@ -479,9 +476,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 # 3. For suspected nodes, wait for recovery
 # SWIM will automatically heal after 30s
 
-# 4. For dead nodes, remove from cluster
-curl -X DELETE -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/cluster/nodes/failed-node
+# 4. A dead node needs no removal in SWIM mode. In Raft mode, replace it with a
+#    node of the same node_id and address, or change `peers` (see above).
 
 # 5. Add replacement node if needed
 ```
@@ -504,45 +500,36 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 ### Signing a Zone
 
+Either let the server sign (`dnssec.signing`, see CONFIG_REFERENCE.md), or sign
+the zone file:
+
 ```bash
-# Generate keys
-dnsctl dnssec generate-key --zone=example.com --ksk --algorithm=ecdsap256sha256
-dnsctl dnssec generate-key --zone=example.com --zsk --algorithm=ecdsap256sha256
+# Key pairs in the current directory
+dnsctl dnssec generate-key --zone example.com --type KSK --algorithm 13
+dnsctl dnssec generate-key --zone example.com --type ZSK --algorithm 13
 
-# Sign zone
-dnsctl dnssec sign-zone --zone=example.com --active-keys
+# Sign with the keys in --keydir; writes example.com.zone.signed
+dnsctl dnssec sign-zone --zone example.com --input example.com.zone --keydir .
 
-# Verify signatures
-dnsctl dnssec verify --zone=example.com
+# Verify the signatures of the file
+dnsctl dnssec validate-zone --zone example.com.zone.signed
 ```
 
 ### DS Record Submission
 
 ```bash
-# Get DS record
-dnsctl dnssec ds-from-dnskey --zone=example.com --digest=sha256
+dnsctl dnssec ds-from-dnskey --zone example.com --keyfile <KSK public key file>
 
-# Output example:
-# example.com.  3600  IN  DS  12345 13 2 ABCDEF...
-
-# Submit DS to parent zone registrar
+# Submit the DS record to the parent zone's registrar
 ```
 
 ### Key Rollover
 
-```bash
-# Check key status
-dnsctl dnssec key list --zone=example.com
-
-# Pre-publish new ZSK
-dnsctl dnssec key generate --zone=example.com --zsk --prepublish
-
-# After 2x signature validity, activate new key
-dnsctl dnssec key activate --zone=example.com --key-id=new-zsk-key
-
-# Remove old key after TTL expires
-dnsctl dnssec key deactivate --zone=example.com --key-id=old-zsk-key
-```
+With `dnssec.signing`, list the old and the new key under `keys`: every listed
+key is published and signs. Restart, wait for the DNSKEY TTL (for a KSK also
+until the new DS is at the parent and the old DS has expired), then remove the
+old key and restart again. For a zone signed as a file, do the same with the
+keys in `--keydir`.
 
 ### Troubleshooting DNSSEC
 
@@ -639,12 +626,16 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
   http://localhost:8080/api/v1/acl \
   -d '{
     "rules": [
-      {"name": "allow-rfc1918-a", "action": "allow", "networks": ["10.0.0.0/8"], "types": ["ANY"]},
-      {"name": "allow-rfc1918-b", "action": "allow", "networks": ["172.16.0.0/12"], "types": ["ANY"]},
-      {"name": "deny-test-net", "action": "deny", "networks": ["192.0.2.0/24"], "types": ["ANY"]}
+      {"name": "allow-rfc1918-a", "action": "allow", "networks": ["10.0.0.0/8"]},
+      {"name": "allow-rfc1918-b", "action": "allow", "networks": ["172.16.0.0/12"]},
+      {"name": "deny-test-net", "action": "deny", "networks": ["192.0.2.0/24"]}
     ]
   }'
 ```
+
+The PUT replaces all rules. Once there is any rule, clients that match none are
+refused. `types` limits a rule to those query types; `ANY` there means only
+queries of type ANY, not every type.
 
 ### Rate Limiting
 
@@ -660,8 +651,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -d '{"enabled":true,"rate":200,"burst":500}'
 
 # Check RRL stats
-curl -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/config/rrl | jq
+curl -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:9153/metrics | grep rate_limited
 ```
 
 ### Blocklist Management
@@ -683,7 +673,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 # Reload blocklists
 curl -X POST -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/blocklists/ads/reload
+  http://localhost:8080/api/v1/config/reload
 
 # Remove blocklist
 curl -X DELETE -H "Authorization: Bearer $TOKEN" \
@@ -706,7 +696,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 # Change password
 curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  http://localhost:8080/api/v1/auth/users/operator/password \
+  http://localhost:8080/api/v1/auth/users/operator \
   -d '{"password":"NewSecurePass456!"}'
 
 # Delete user
@@ -777,7 +767,7 @@ sudo env NOTHINGDNS_RESTORE_OVERWRITE=1 \
 # 3. Validate before opening traffic.
 sudo -u nothingdns nothingdns \
   -config /etc/nothingdns/nothingdns.yaml \
-  -validate-production-config
+  -validate-config
 
 # 4. Start and run service checks.
 sudo systemctl start nothingdns
@@ -911,11 +901,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 # 2. Isolate affected nodes
 # 3. Let SWIM heal (automatic after 30s timeout)
-# 4. If persistent, manually remove dead nodes
-curl -X DELETE -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/cluster/nodes/dead-node
-
-# 5. Restart cluster on affected nodes
+# 4. If persistent, restart the affected nodes
 sudo systemctl restart nothingdns
 ```
 
@@ -926,11 +912,11 @@ sudo systemctl restart nothingdns
 # 1. Stop server
 sudo systemctl stop nothingdns
 
-# 2. Remove corrupted files
-rm /data/nothingdns/*.kv
-rm /data/nothingdns/*.wal
+# 2. Move the database away. It holds the zones created through the API and
+#    dynamic updates; without a backup these are lost. Prefer a restore (section 10).
+sudo mv /var/lib/nothingdns/data.db /var/lib/nothingdns/data.db.corrupt
 
-# 3. Restart (will rebuild from zones)
+# 3. Start (zone files are loaded again)
 sudo systemctl start nothingdns
 
 # 4. Reload any zone that was changed while the server was stopped
@@ -938,7 +924,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   http://localhost:8080/api/v1/zones/reload?zone=example.com.
 
 # 5. Verify
-curl http://localhost:8080/api/v1/zones | jq
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/zones | jq
 ```
 
 ### Security Incident
@@ -950,11 +936,11 @@ sudo firewall-cmd --add-rich-rule='rule family="ipv4" source address="ATTACKER_I
 # 2. Check logs for scope
 grep "ATTACKER_IP" /var/log/nothingdns/*.log | wc -l
 
-# 3. Enable strict ACL temporarily
+# 3. Enable strict ACL temporarily: everyone else is refused
 curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   http://localhost:8080/api/v1/acl \
-  -d '{"rules":[{"name":"allow-private","action":"allow","networks":["10.0.0.0/8"],"types":["ANY"]},{"name":"deny-ipv4","action":"deny","networks":["0.0.0.0/0"],"types":["ANY"]},{"name":"deny-ipv6","action":"deny","networks":["::/0"],"types":["ANY"]}]}'
+  -d '{"rules":[{"name":"allow-private","action":"allow","networks":["127.0.0.0/8","10.0.0.0/8"]}]}'
 
 # 4. Reset any compromised credentials
 curl -X DELETE -H "Authorization: Bearer $TOKEN" \
@@ -967,8 +953,8 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 ### Rollback Procedure
 
 ```bash
-# Binaries
-sudo cp /usr/local/bin/nothingdns.backup /usr/local/bin/nothingdns
+# Binaries (update.sh keeps the previous ones)
+sudo install -m 0755 /usr/local/bin/nothingdns.backup /usr/local/bin/nothingdns
 sudo systemctl restart nothingdns
 
 # Configuration

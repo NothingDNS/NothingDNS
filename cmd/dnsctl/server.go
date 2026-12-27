@@ -35,12 +35,6 @@ func cmdBlocklist(args []string) error {
 		if urls, ok := result["urls_count"].(float64); ok {
 			fmt.Printf("  URLs:       %d\n", int(urls))
 		}
-		if hitCount, ok := result["hit_count"].(float64); ok {
-			fmt.Printf("  Hits:       %d\n", int(hitCount))
-		}
-		if lastReload, ok := result["last_reload"].(string); ok {
-			fmt.Printf("  Last Reload: %s\n", lastReload)
-		}
 
 	case "sources":
 		// The endpoint answers a JSON array of sources, not an object;

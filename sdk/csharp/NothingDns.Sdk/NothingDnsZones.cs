@@ -374,7 +374,7 @@ public sealed class NothingDnsZones
     /// <summary>Generate PTR and optionally forward-confirmed A records for an IPv4 range.</summary>
     /// <param name="zone">The reverse zone, for example <c>2.0.192.in-addr.arpa</c>.</param>
     /// <param name="cidr">IPv4 CIDR to cover, for example <c>192.0.2.0/24</c>. Ranges larger than a /16 are rejected by the server.</param>
-    /// <param name="pattern">Target host template; <c>{ip}</c> is replaced with the address, for example <c>host-{ip}.example.com</c>.</param>
+    /// <param name="pattern">Target host template; <c>[A]</c> to <c>[D]</c> (all required) are the octets of the address, for example <c>host-[A]-[B]-[C]-[D].example.com</c>.</param>
     /// <param name="override">Replace records that already exist instead of skipping them.</param>
     /// <param name="addA">Also create the matching A records.</param>
     /// <param name="preview">

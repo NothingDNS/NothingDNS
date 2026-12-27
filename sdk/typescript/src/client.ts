@@ -303,8 +303,8 @@ export class ZonesResource {
    * (operator+).
    *
    * @param cidr - IPv4 CIDR to cover; the server rejects ranges larger than /16.
-   * @param pattern - Target hostname template; `{ip}` is replaced with the
-   *   address, e.g. `host-{ip}.example.com`.
+   * @param pattern - Target hostname template; `[A]` to `[D]` (all
+   *   required) are the octets of the address, e.g. `host-[A]-[B]-[C]-[D].example.com`.
    * @param preview - When true (the default) nothing is written and the planned
    *   changes are returned instead.
    * @returns A {@link PTRBulkPreview} for a preview, otherwise a

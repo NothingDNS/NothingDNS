@@ -199,11 +199,12 @@ func (m *mockAPI) handle(w http.ResponseWriter, r *http.Request) {
 			"willSkip":     0,
 			"willOverride": 0,
 			"changes": []any{map[string]any{
-				"name":   "1",
-				"type":   "PTR",
-				"ttl":    300,
-				"data":   "host-192-0-2-1.example.com",
-				"action": "add",
+				"ip":        "192.0.2.1",
+				"ptrName":   "host-192-0-2-1.example.com",
+				"action":    "add",
+				"ptrExist":  true,
+				"oldPtr":    "old.example.com.",
+				"revRecord": "1",
 			}},
 		})
 		return

@@ -328,10 +328,10 @@ console.log(await client.zones.export('example.com')); // BIND zone-file text
 ```ts
 const zone = '2.0.192.in-addr.arpa';
 
-const preview = await client.zones.ptrBulk(zone, '192.0.2.0/24', 'host-{ip}.example.com');
+const preview = await client.zones.ptrBulk(zone, '192.0.2.0/24', 'host-[A]-[B]-[C]-[D].example.com');
 if ('willAdd' in preview) console.log('would add', preview.willAdd, 'skip', preview.willSkip);
 
-const result = await client.zones.ptrBulk(zone, '192.0.2.0/24', 'host-{ip}.example.com', {
+const result = await client.zones.ptrBulk(zone, '192.0.2.0/24', 'host-[A]-[B]-[C]-[D].example.com', {
   preview: false,
   addA: true,
 });

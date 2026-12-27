@@ -36,6 +36,7 @@ import (
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/resolver"
 	"github.com/nothingdns/nothingdns/internal/rpz"
+	"github.com/nothingdns/nothingdns/internal/storage"
 	"github.com/nothingdns/nothingdns/internal/util"
 	"github.com/nothingdns/nothingdns/internal/zone"
 )
@@ -561,6 +562,16 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 		logger.Warnf("logging: %v; writing logs to stdout", outputErr)
 	}
 	logger.Infof("Starting %s v%s", Name, util.Version)
+
+	// One process per data directory (F992), before anything is read from or
+	// written to one: a refused start must leave the running server's files alone.
+	dataLock, err := storage.LockDir(persistentZoneDBDir(cfg))
+	if err != nil {
+		return err
+	}
+	if dataLock != nil {
+		defer dataLock.Close()
+	}
 
 	// Initialize cache manager
 	cacheManager := NewCacheManager(cfg, logger)
@@ -1575,6 +1586,11 @@ func validateProductionConfigOnly(path string) error {
 }
 
 func validateRuntimeAssets(cfg *config.Config) error {
+	if cfg.DNSSEC.Enabled && cfg.DNSSEC.TrustAnchor != "" { // as at start (F991)
+		if err := dnssec.NewTrustAnchorStoreWithBuiltIn().LoadFromFile(cfg.DNSSEC.TrustAnchor); err != nil {
+			return fmt.Errorf("loading DNSSEC trust anchor file %s: %w", cfg.DNSSEC.TrustAnchor, err)
+		}
+	}
 	zoneFiles, err := discoverStartupZoneFiles(cfg)
 	if err != nil {
 		return err

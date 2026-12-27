@@ -15,7 +15,7 @@ from nothingdns import (
     NothingDNSValidationError,
     is_not_found,
 )
-from nothingdns.models import PTRBulkPreview
+from nothingdns.models import PTRBulkPreview, PTRChange
 
 from .conftest import PASSWORD, ROTATED_TOKEN, TOKEN, USERNAME
 
@@ -215,13 +215,20 @@ def test_missing_zone_raises_404_and_predicate_matches(client):
 
 def test_ptr_bulk_preview_decodes_camel_case_wire(client, mock_api):
     preview = client.zones.ptr_bulk(
-        "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-{ip}.example.com"
+        "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com"
     )
 
     assert isinstance(preview, PTRBulkPreview)
     assert preview.preview is True
     assert preview.willAdd == 256
-    assert preview.changes[0].data == "host-192-0-2-1.example.com"
+    assert preview.changes[0] == PTRChange(
+        ip="192.0.2.1",
+        ptrName="host-192-0-2-1.example.com",
+        action="add",
+        ptrExist=True,
+        oldPtr="old.example.com.",
+        revRecord="1",
+    )
     # Request keeps the wire's camelCase keys.
     assert mock_api.last.body["addA"] is False
     assert mock_api.last.body["preview"] is True

@@ -33,7 +33,7 @@ var commands = []Command{
 	{Name: "config", Description: "Configuration operations (get, reload)", Run: cmdConfig},
 	{Name: "dig", Description: "DNS query tool (like dig)", Run: cmdDig},
 	{Name: "dnssec", Description: "DNSSEC operations (status, keys, generate-key, ds-from-dnskey, sign-zone, verify-anchor, validate-zone)", Run: cmdDNSSEC},
-	{Name: "server", Description: "Server operations (status, health)", Run: cmdServer},
+	{Name: "server", Description: "Server operations (status, health, bootstrap)", Run: cmdServer},
 }
 
 var (

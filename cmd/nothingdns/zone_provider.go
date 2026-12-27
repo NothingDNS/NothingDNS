@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/transfer"
 	"github.com/nothingdns/nothingdns/internal/zone"
 )
@@ -281,6 +282,29 @@ func (p *radixZoneProvider) GetZone(origin string) (*zone.Zone, bool) {
 		return nil, false
 	}
 	return zone, canonicalize(zone.Origin) == canonicalize(origin)
+}
+
+// unservedSecondary returns the configured secondary zone that qname belongs to
+// when that zone cannot be answered from: it was never transferred, or it is
+// past its EXPIRE. hosted is the origin of the closest zone that is served, or
+// "". Such a name is neither the parent's nor the upstream servers' to answer:
+// they give wrong data for it, and see a private name (F1015).
+func (h *integratedHandler) unservedSecondary(qname string, qtype uint16, hosted string) (*transfer.SlaveZone, string) {
+	if h.transfer.SlaveManager == nil {
+		return nil, ""
+	}
+	var found *transfer.SlaveZone
+	closest := ""
+	for name, sz := range h.transfer.SlaveManager.GetAllSlaveZones() {
+		if len(name) <= len(closest) || len(name) <= len(hosted) || !isSubdomain(qname, name) || sz.IsServable() {
+			continue
+		}
+		if qtype == protocol.TypeDS && canonicalize(qname) == canonicalize(name) {
+			continue // the parent's data (RFC 4035 §3.1.4.1)
+		}
+		found, closest = sz, name
+	}
+	return found, closest
 }
 
 // slaveZoneProvider serves the zones a SlaveManager has transferred. It reads

@@ -197,6 +197,9 @@ class User:
     role: str = "viewer"
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    config_defined: bool = False
+    """Defined in the server's config file (set by ``list_users``): such an
+    account can only be changed there, the API answers 409."""
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "User":
@@ -206,6 +209,7 @@ class User:
             role=d.get("role", "viewer"),
             created_at=d.get("created_at"),
             updated_at=d.get("updated_at"),
+            config_defined=bool(d.get("config_defined", False)),
         )
 
 
@@ -369,24 +373,43 @@ class SlaveZone:
 
 @dataclass(frozen=True)
 class PTRChange:
-    """One record the bulk PTR generator would create."""
+    """One address of a bulk PTR preview (wire format is camelCase)."""
 
-    name: str = ""
-    type: str = ""
-    ttl: int = 0
-    data: str = ""
+    ip: str = ""
+    """The address."""
+    ptrName: str = ""
+    """The host name the PTR record points to."""
+    aName: str = ""
+    """The owner of the A record, with addA."""
+    aZone: str = ""
+    """The zone that receives the A record, with addA."""
     action: str = ""
     """What the generator would do: add, skip or override."""
+    ptrExist: bool = False
+    """Whether the address already has a PTR record."""
+    aExist: bool = False
+    """Whether the A record already exists."""
+    oldPtr: str = ""
+    """The present target of an existing PTR record."""
+    oldA: str = ""
+    """The present address of an existing A record."""
+    revRecord: str = ""
+    """The owner name of the PTR record, relative to the zone."""
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "PTRChange":
         d = _d(data)
         return cls(
-            name=d.get("name", ""),
-            type=d.get("type", ""),
-            ttl=int(d.get("ttl", 0) or 0),
-            data=d.get("data", ""),
+            ip=d.get("ip", ""),
+            ptrName=d.get("ptrName", ""),
+            aName=d.get("aName", ""),
+            aZone=d.get("aZone", ""),
             action=d.get("action", ""),
+            ptrExist=bool(d.get("ptrExist", False)),
+            aExist=bool(d.get("aExist", False)),
+            oldPtr=d.get("oldPtr", ""),
+            oldA=d.get("oldA", ""),
+            revRecord=d.get("revRecord", ""),
         )
 
 
@@ -488,7 +511,8 @@ class ACLRule:
     types: List[str] = field(default_factory=list)
     """Query types this rule applies to; empty means all types."""
     redirect: str = ""
-    """Redirect target for ``action='redirect'`` rules (e.g. ``127.0.0.1``)."""
+    """Redirect target for ``action='redirect'`` rules (a host name, e.g.
+    ``blocked.example.com.``)."""
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {

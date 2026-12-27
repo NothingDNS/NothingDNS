@@ -262,18 +262,22 @@ class ClientTest {
     @Test
     void ptrBulkPreviewKeepsWireCamelCaseKeys() {
         var preview = client.zones().ptrBulkPreview(
-                "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-{ip}.example.com", false, false);
+                "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com", false, false);
 
         assertTrue(preview.isPreview());
         assertEquals(256, preview.getWillAdd());
-        assertEquals("host-192-0-2-1.example.com",
-                preview.getChanges().get(0).getData());
+        var change = preview.getChanges().get(0);
+        assertEquals("host-192-0-2-1.example.com", change.getPtrName());
+        assertEquals("192.0.2.1", change.getIp());
+        assertTrue(change.isPtrExist());
+        assertEquals("old.example.com.", change.getOldPtr());
+        assertEquals("1", change.getRevRecord());
         // The request keeps the wire's camelCase keys.
         JsonObject body = mock.last().body();
         assertFalse(body.get("addA").getAsBoolean());
         assertTrue(body.get("preview").getAsBoolean());
         assertEquals("192.0.2.0/24", body.get("cidr").getAsString());
-        assertEquals("host-{ip}.example.com", body.get("pattern").getAsString());
+        assertEquals("host-[A]-[B]-[C]-[D].example.com", body.get("pattern").getAsString());
     }
 
     @Test

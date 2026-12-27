@@ -19,13 +19,18 @@ public final class PtrModels {
     private PtrModels() {
     }
 
-    /** One record the bulk PTR generator would create. */
+    /** One address of a bulk PTR preview. */
     public static final class PtrChange {
-        private String name;
-        private String type;
-        private int ttl;
-        private String data;
+        private String ip;
+        private String ptrName;
+        private String aName;
+        private String aZone;
         private String action;
+        private boolean ptrExist;
+        private boolean aExist;
+        private String oldPtr;
+        private String oldA;
+        private String revRecord;
 
         private PtrChange() {
         }
@@ -40,54 +45,93 @@ public final class PtrModels {
         public static PtrChange from(JsonElement element, Gson gson) {
             JsonObject o = Json.obj(element);
             PtrChange c = new PtrChange();
-            c.name = Json.str(o, "name");
-            c.type = Json.str(o, "type");
-            c.ttl = Json.integer(o, "ttl");
-            c.data = Json.str(o, "data");
+            c.ip = Json.str(o, "ip");
+            c.ptrName = Json.str(o, "ptrName");
+            c.aName = Json.str(o, "aName");
+            c.aZone = Json.str(o, "aZone");
             c.action = Json.str(o, "action");
+            c.ptrExist = Json.bool(o, "ptrExist");
+            c.aExist = Json.bool(o, "aExist");
+            c.oldPtr = Json.str(o, "oldPtr");
+            c.oldA = Json.str(o, "oldA");
+            c.revRecord = Json.str(o, "revRecord");
             return c;
         }
 
         /**
-         * @return the owner name that would be created
+         * @return the address
          */
-        public String getName() {
-            return name;
+        public String getIp() {
+            return ip;
         }
 
         /**
-         * @return the record type, {@code PTR} or {@code A}
+         * @return the host name the PTR record points to
          */
-        public String getType() {
-            return type;
+        public String getPtrName() {
+            return ptrName;
         }
 
         /**
-         * @return the record TTL, in seconds
+         * @return the owner of the A record, with addA
          */
-        public int getTtl() {
-            return ttl;
+        public String getAName() {
+            return aName;
         }
 
         /**
-         * @return the record data
+         * @return the zone that receives the A record, with addA
          */
-        public String getData() {
-            return data;
+        public String getAZone() {
+            return aZone;
         }
 
         /**
-         * @return what the generator would do: {@code add}, {@code skip} or
-         *         {@code override}
+         * @return what the generator would do: add, skip or override
          */
         public String getAction() {
             return action;
         }
 
+        /**
+         * @return whether the address already has a PTR record
+         */
+        public boolean isPtrExist() {
+            return ptrExist;
+        }
+
+        /**
+         * @return whether the A record already exists
+         */
+        public boolean isAExist() {
+            return aExist;
+        }
+
+        /**
+         * @return the present target of an existing PTR record
+         */
+        public String getOldPtr() {
+            return oldPtr;
+        }
+
+        /**
+         * @return the present address of an existing A record
+         */
+        public String getOldA() {
+            return oldA;
+        }
+
+        /**
+         * @return the owner name of the PTR record, relative to the zone
+         */
+        public String getRevRecord() {
+            return revRecord;
+        }
+
         @Override
         public String toString() {
-            return "PtrChange{action='" + action + "', name='" + name
-                    + "', type='" + type + "', data='" + data + "'}";
+            return "PtrChange{action='" + action + "', ip='" + ip
+                    + "', ptrName='" + ptrName + "', revRecord='" + revRecord + "'}";
         }
     }
 

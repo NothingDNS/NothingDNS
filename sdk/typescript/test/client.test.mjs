@@ -112,12 +112,15 @@ describe('zones and records', () => {
     const preview = await client.zones.ptrBulk(
       '2.0.192.in-addr.arpa',
       '192.0.2.0/24',
-      'host-{ip}.example.com',
+      'host-[A]-[B]-[C]-[D].example.com',
     );
 
     assert.equal(preview.preview, true);
     assert.equal(preview.willAdd, 256);
-    assert.equal(preview.changes[0].data, 'host-192-0-2-1.example.com');
+    assert.deepEqual(preview.changes[0], {
+      ip: '192.0.2.1', ptrName: 'host-192-0-2-1.example.com', action: 'add', ptrExist: true, oldPtr: 'old.example.com.', revRecord: '1',
+      aName: undefined, aZone: undefined, aExist: undefined, oldA: undefined,
+    });
     assert.equal(mock.last.body.addA, false);
     assert.equal(mock.last.body.preview, true);
   });

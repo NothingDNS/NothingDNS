@@ -55,16 +55,9 @@ metrics:
 dnssec:
   enabled: false       # Disable DNSSEC in staging
 
+# A single node; see config-node1.yaml for a cluster.
 cluster:
-  enabled: true
-  node_id: "staging-node"
-  bind_addr: "0.0.0.0"
-  gossip_port: 7946
-  region: "staging"
-  zone: "staging"
-  weight: 100
-  seed_nodes: []
-  cache_sync: true
+  enabled: false
 
 # Staging upstream - use reliable public DNS
 upstream:
@@ -83,15 +76,15 @@ transfer:
   allow_list: []
   require_tsig: false
 
-# Relaxed ACL for testing
-acl:
-  # No `types`: the rule applies to every query type. Listing ANY would match
-  # only literal QTYPE 255 queries and leave every A/AAAA query refused.
-  - name: "allow-all-staging"
-    action: allow
-    networks:
-      - 0.0.0.0/0
-      - "::/0"
+# Every client may query the zones; recursion only for private networks, so that
+# the server is not an open resolver.
+allow_recursion:
+  - 127.0.0.0/8
+  - ::1/128
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - fc00::/7
 
 # Memory limit for staging
 memory_limit_mb: 512

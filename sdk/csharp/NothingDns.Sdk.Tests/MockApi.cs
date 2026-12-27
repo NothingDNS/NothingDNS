@@ -432,7 +432,7 @@ public sealed class MockApi : IDisposable
             case "/api/v1/zones/2.0.192.in-addr.arpa/ptr-bulk":
                 return (200, "application/json",
                     """
-                    {"preview":true,"total":256,"willAdd":256,"willAddA":0,"willSkip":0,"willOverride":0,"changes":[{"name":"1","type":"PTR","ttl":300,"data":"host-192-0-2-1.example.com","action":"add"}]}
+                    {"preview":true,"total":256,"willAdd":256,"willAddA":0,"willSkip":0,"willOverride":0,"changes":[{"ip":"192.0.2.1","ptrName":"host-192-0-2-1.example.com","action":"add","ptrExist":true,"oldPtr":"old.example.com.","revRecord":"1"}]}
                     """);
 
             case "/api/v1/zones/8.b.d.0.1.0.0.2.ip6.arpa/ptr6-lookup":

@@ -583,7 +583,9 @@ the data:
 - Secondary (`slave_zones`) refresh follows the transferred SOA: REFRESH after
   success, RETRY after failure (clamped: REFRESH 30 s–28 d, RETRY 30 s–14 d,
   EXPIRE ≥ REFRESH+RETRY); `retry_interval` applies only until the first
-  load. A zone past EXPIRE, or never loaded, is not served.
+  load. For a zone past EXPIRE, or never loaded, the answer is SERVFAIL with
+  EDE 24 (Invalid Data) or 14 (Not Ready); its names are never forwarded or
+  answered from a parent zone.
 
 ### 7.4 TSIG Authentication (RFC 8945)
 - HMAC-SHA1 (deprecated), HMAC-SHA224, HMAC-SHA256, HMAC-SHA384,
@@ -1384,6 +1386,15 @@ directories:
 <cluster.data_dir>/      # Raft log, hard state and snapshots (Raft mode)
 ```
 
+Only one process may use a data directory: the server locks it for as long as
+it runs (`flock` on the directory; a `.lock` file on Windows), because every
+process keeps the whole database in memory and the later write would drop what
+the other one stored. A second server on the same directory exits with `in use by
+another NothingDNS process`. The lock goes away with the process, so nothing has
+to be removed after a crash. File systems without locks are used without one.
+Without `storage.data_dir` the directory is `zone_dir`, else the working
+directory.
+
 ---
 
 ## 14. Performance Targets
@@ -1557,15 +1568,17 @@ StandardOutput=append:/var/log/nothingdns/server.log
 StandardError=append:/var/log/nothingdns/server.log
 SyslogIdentifier=nothingdns
 
-# Environment
-Environment=NOTHINGDNS_CONFIG=/etc/nothingdns/nothingdns.yaml
+# Values for ${NAME} references in the configuration, one NAME=value per line
+# ("-": the file is optional). Keep it readable by root only.
+EnvironmentFile=-/etc/nothingdns/nothingdns.env
 
 # Working directory
 WorkingDirectory=/var/lib/nothingdns
 
 # Timeout settings
 TimeoutStartSec=30
-TimeoutStopSec=30
+# Longer than shutdown_timeout (default 30s), or a slow stop ends in SIGKILL.
+TimeoutStopSec=90
 
 [Install]
 WantedBy=multi-user.target

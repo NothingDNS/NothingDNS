@@ -15,7 +15,15 @@ Run `nothingdns -validate-config` before upgrading; these are now errors instead
 - `-config` naming a file that does not exist
 - an invalid `dnssec.signing` section while `dnssec.enabled` is `false`, for example `signature_validity: 30d` (write `720h`)
 
+A second server on the same `storage.data_dir` (without that setting: the same `zone_dir` or working directory) now refuses to start.
+
+A server with `slave_zones` now answers `SERVFAIL` for the names of such a zone until its first transfer and after it expires, instead of asking the upstream servers or answering `REFUSED`.
+
 `cache.enabled: false` now really turns the cache off, and `dnssec.signing.signature_validity` now also applies to answers.
+
+A cluster without `peers` (Raft) or without `encryption_key`, an unknown `cluster.consensus_mode` and a missing `dnssec.trust_anchor` file already stopped the server at start; `-validate-config` and reload now report them as well.
+
+Go, Python, TypeScript, Java and C# SDK: the fields of a planned change in the bulk PTR preview were renamed (see below).
 
 Helm chart:
 
@@ -32,6 +40,15 @@ Helm chart:
 - **`backup.sh` wrote archives that everyone on the host could read**, secrets included, and archives with links that `restore.sh` refused. `restore.sh` left a configuration that the service user could not read.
 - **`health-check.sh` reported DNS as healthy** when the answer was `SERVFAIL` or `REFUSED`.
 - **Helm chart and Kubernetes manifests**: with TLS on the HTTP port, the probes failed and the pod was restarted forever. DoT never listened. Nodes of a cluster could not find each other. The "down" alert never fired. Port 53 could not be bound on some container runtimes. The plain manifests referred to a volume that does not exist, blocked the public upstream servers and cut off every other pod in the namespace.
+- **Two servers on one `storage.data_dir` lost each other's zones**: each kept its own copy and the last write won, although both had confirmed the changes. The second one now refuses to start.
+- **`-validate-config` approved clusters that could not start.** The sample configurations `deploy/production.yaml`, `staging.yaml` and `config-node{1,2,3}.yaml` were among them. They now start; `staging.yaml` is no longer an open resolver, and `production.yaml` answers loopback clients and every query type.
+- **Bulk PTR preview in the SDKs**: every field except `action` was empty, because the SDKs read names that the server does not send. They now have `ip`, `ptrName`, `revRecord`, `ptrExist`, `oldPtr` and the A record fields. The documented pattern `host-{ip}` was refused by the server; it is `[A]-[B]-[C]-[D]`. The Python, Java and C# user models now have `config_defined`.
+- **Names in a secondary zone without data were answered from elsewhere**: while a zone under `slave_zones` had never been transferred, or had expired, its names were sent to the upstream servers or answered from the parent zone, so clients got the public address of an internal name, or none. The answer is now `SERVFAIL`, and clients ask the next name server.
+- **Zone names without the final dot** got `404` from `GET /api/v1/zones/{zone}`, `ptr-bulk` and `ptr6-lookup`, and a record added that way got a TTL of 3600 instead of the zone's default.
+- **`GET /api/v1/zones` listed the zones in random order**, and with more than 5000 zones, different ones each time. They are now sorted by name.
+- **Operations guide**: commands and API calls that do not exist were replaced, and the emergency ACL no longer refuses everyone.
+- **`scripts/health-check.sh <host>:<port>`** asked the local machine for DNS and metrics instead of that host.
+- **`install.ps1` left the configuration with its secret readable by every local user.**
 - **An ACL rule could match every client**: `networks: 10.0.0.0/8` or `types: A`, written as one value instead of a list, was dropped without a message, and a rule without networks matches everyone. An `allow` rule meant for one network then let all clients in, and a `deny` rule locked all of them out. One value is now read as a list of one, and an empty `networks:` or `types:` is refused.
 - **A missing configuration file started a server without its settings**: with `-config` naming a file that is not there, the server started on the built-in defaults, with no zones and no ACL, and did not say so. It now refuses to start. Without `-config`, the documented `/etc/nothingdns/nothingdns.yaml` is now used when there is no `config.yaml` in the working directory.
 - **`server.http` without `bind` listened on a random port**: the documented default `:8080` is now used.

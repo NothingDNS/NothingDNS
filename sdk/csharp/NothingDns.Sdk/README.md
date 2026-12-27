@@ -366,7 +366,7 @@ Bulk PTR generation. `preview: true` writes nothing and returns the plan:
 var plan = await client.Zones.PtrBulkAsync(
     "2.0.192.in-addr.arpa",
     "192.0.2.0/24",
-    "host-{ip}.example.com",
+    "host-[A]-[B]-[C]-[D].example.com",
     addA: true,
     preview: true,
     cancellationToken: ct);
@@ -376,7 +376,7 @@ if (plan.Preview)
     Console.WriteLine($"would add {plan.WillAdd} PTR and {plan.WillAddA} A, skip {plan.WillSkip}");
     foreach (var change in plan.Changes.Take(5))
     {
-        Console.WriteLine($"  {change.Action} {change.Name} {change.Type} {change.Data}");
+        Console.WriteLine($"  {change.Action} {change.Ip} -> {change.PtrName}");
     }
 }
 else
@@ -386,7 +386,7 @@ else
 
 // Commit the same range for real.
 var applied = await client.Zones.PtrBulkAsync(
-    "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-{ip}.example.com", addA: true, preview: false, ct);
+    "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com", addA: true, preview: false, ct);
 ```
 
 IPv6 reverse lookups:

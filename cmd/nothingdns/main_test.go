@@ -11418,7 +11418,8 @@ cache:
   enabled: false
 acl:
   rules: []
-`)
+storage:
+  data_dir: ` + filepath.Join(dir, "data") + "\n")
 	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}

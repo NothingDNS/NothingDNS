@@ -36,9 +36,18 @@ cluster:
   region: "default"
   zone: "default"
   weight: 100
-  seed_nodes:
-    - "172.28.0.10:7946"
+  # The same key and the same peers on every node.
+  encryption_key: "${NOTHINGDNS_CLUSTER_ENCRYPTION_KEY}"
+  consensus_mode: raft
+  data_dir: /data/cluster
   cache_sync: true
+  peers:
+    - node_id: "node-1"
+      addr: "172.28.0.10:7946"
+    - node_id: "node-2"
+      addr: "172.28.0.11:7946"
+    - node_id: "node-3"
+      addr: "172.28.0.12:7946"
 
 logging:
   level: info

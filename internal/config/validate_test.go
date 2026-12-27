@@ -1640,6 +1640,7 @@ func productionReadyTestConfig() *Config {
 	c.Cluster.ConsensusMode = "raft"
 	c.Cluster.DataDir = "/var/lib/nothingdns/raft"
 	c.Cluster.EncryptionKey = "3f9a1c7e5b2d8046f1a3c5e7092b4d6f8a1c3e5079b2d4f6081a3c5e7f9b2d40"
+	c.Cluster.Peers = []ClusterPeerConfig{{NodeID: "b", Addr: "192.0.2.2:7946"}}
 	c.Cluster.AllowInsecureCluster = false
 	c.Metrics.Enabled = true
 	c.Metrics.Bind = "127.0.0.1:9153"

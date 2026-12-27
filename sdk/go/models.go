@@ -247,18 +247,28 @@ type SlaveZone struct {
 	Records int `json:"records"`
 }
 
-// PTRChange is one record the bulk PTR generator would create.
+// PTRChange is one address of a bulk PTR preview.
 type PTRChange struct {
-	// Name is the owner name of the change.
-	Name string `json:"name"`
-	// Type is the record type, "PTR" or "A".
-	Type string `json:"type"`
-	// TTL is the record TTL, in seconds.
-	TTL int `json:"ttl"`
-	// Data is the record data.
-	Data string `json:"data"`
-	// Action is what the generator would do: "add", "skip" or "override".
+	// IP is the address.
+	IP string `json:"ip"`
+	// PTRName is the host name the PTR record points to.
+	PTRName string `json:"ptrName"`
+	// AName is the owner of the A record, with addA.
+	AName string `json:"aName,omitempty"`
+	// AZone is the zone that receives the A record, with addA.
+	AZone string `json:"aZone,omitempty"`
+	// Action is what the generator would do: add, skip or override.
 	Action string `json:"action"`
+	// PTRExist is whether the address already has a PTR record.
+	PTRExist bool `json:"ptrExist"`
+	// AExist is whether the A record already exists.
+	AExist bool `json:"aExist,omitempty"`
+	// OldPTR is the present target of an existing PTR record.
+	OldPTR string `json:"oldPtr,omitempty"`
+	// OldA is the present address of an existing A record.
+	OldA string `json:"oldA,omitempty"`
+	// RevRecord is the owner name of the PTR record, relative to the zone.
+	RevRecord string `json:"revRecord"`
 }
 
 // PTRBulkResponse is the result of Zones.PTRBulk. The fields present depend

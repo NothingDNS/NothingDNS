@@ -71,7 +71,8 @@ awk '/nothingdns.yaml: \|/ { p = 1; next } p && /^[^ ]/ { exit } p { sub(/^    /
 check deploy/k8s/configmap.yaml "${WORK}/k8s.yaml"
 
 render_installer_config() {
-    sed -e 's/\${port}/53/g' \
+    sed -e '/^\${storage_key_line}$/d' \
+        -e 's/\${port}/53/g' \
         -e 's/\${AUTH_SECRET}/ci-auth-secret-0123456789abcdef0123456789/g' \
         -e 's/\${secret}/ci-auth-secret-0123456789abcdef0123456789/g' \
         -e 's/\${LATEST_VERSION}/v0.0.0/g' \
