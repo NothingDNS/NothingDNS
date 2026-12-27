@@ -110,7 +110,7 @@ func decodeZoneSOA(cmd raft.ZoneCommand) (p *zoneSOAPayload, ok bool, err error)
 
 // applyZoneSOACommand is the apply-hook branch for an SOA edit (a create_zone
 // envelope without nameservers).
-func (c *Cluster) applyZoneSOACommand(cmd raft.ZoneCommand, p *zoneSOAPayload, decodeErr error) {
+func (c *Cluster) applyZoneSOACommand(cmd raft.ZoneCommand, p *zoneSOAPayload, decodeErr error) error {
 	err := decodeErr
 	if err == nil {
 		_, err = c.zoneManager.UpdateSOA(cmd.Zone, p.Update)
@@ -121,4 +121,5 @@ func (c *Cluster) applyZoneSOACommand(cmd raft.ZoneCommand, p *zoneSOAPayload, d
 	if p != nil && p.ID != "" {
 		c.zoneBatches.deliver(p.ID, err)
 	}
+	return err
 }

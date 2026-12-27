@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/nothingdns/nothingdns/internal/cluster/raft"
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/util"
 	"github.com/nothingdns/nothingdns/internal/zone"
@@ -174,6 +175,28 @@ func (s *Server) proposeZoneWrite(w http.ResponseWriter, propose func() error) (
 	return true, true
 }
 
+// writeZone makes a zone change: through Raft in a Raft cluster, else on the
+// local zone store. err is the zone store's refusal, the same in both modes
+// (F958). ok is false when the change could not be replicated; the response has
+// then been written.
+func (s *Server) writeZone(w http.ResponseWriter, propose, local func() error) (ok bool, err error) {
+	var refused *raft.ApplyError
+	routed, ok := s.proposeZoneWrite(w, func() error {
+		err := propose()
+		if errors.As(err, &refused) {
+			return nil // replicated; the caller answers the refusal
+		}
+		return err
+	})
+	switch {
+	case !routed:
+		return true, local()
+	case ok && refused != nil:
+		return true, refused.Err
+	}
+	return ok, nil
+}
+
 func (s *Server) handleCreateZone(w http.ResponseWriter, r *http.Request) {
 	if s.requireOperator(w, r) {
 		return
@@ -264,13 +287,13 @@ func (s *Server) handleCreateZone(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	if routed, ok := s.proposeZoneWrite(w, func() error {
+	if ok, err := s.writeZone(w, func() error {
 		return s.cluster.ProposeCreateZoneSOA(req.Name, ttl, req.AdminEmail, req.Nameservers, timers)
-	}); routed {
-		if !ok {
-			return
-		}
-	} else if err := s.zoneManager.CreateZone(req.Name, ttl, soa, nsRecords); err != nil {
+	}, func() error {
+		return s.zoneManager.CreateZone(req.Name, ttl, soa, nsRecords)
+	}); !ok {
+		return
+	} else if err != nil {
 		s.writeError(w, http.StatusConflict, sanitizeError(err, "Failed to create zone"))
 		return
 	}
@@ -292,13 +315,13 @@ func (s *Server) handleDeleteZone(w http.ResponseWriter, r *http.Request, name s
 	if s.requireOperator(w, r) {
 		return
 	}
-	if routed, ok := s.proposeZoneWrite(w, func() error {
+	if ok, err := s.writeZone(w, func() error {
 		return s.cluster.ProposeDeleteZone(name)
-	}); routed {
-		if !ok {
-			return
-		}
-	} else if err := s.zoneManager.DeleteZone(name); err != nil {
+	}, func() error {
+		return s.zoneManager.DeleteZone(name)
+	}); !ok {
+		return
+	} else if err != nil {
 		s.writeError(w, http.StatusNotFound, sanitizeError(err, "Failed to delete zone"))
 		return
 	}
@@ -408,13 +431,13 @@ func (s *Server) handleAddRecord(w http.ResponseWriter, r *http.Request, zoneNam
 		RData: req.Data,
 	}
 
-	if routed, ok := s.proposeZoneWrite(w, func() error {
+	if ok, err := s.writeZone(w, func() error {
 		return s.cluster.ProposeAddRecord(zoneName, record.Name, record.Type, record.Class, record.TTL, record.RData)
-	}); routed {
-		if !ok {
-			return
-		}
-	} else if err := s.zoneManager.AddRecord(zoneName, record); err != nil {
+	}, func() error {
+		return s.zoneManager.AddRecord(zoneName, record)
+	}); !ok {
+		return
+	} else if err != nil {
 		if errors.Is(err, zone.ErrRecordExists) { // F718: lost a race with an identical add
 			s.writeError(w, http.StatusConflict, fmt.Sprintf("record already exists: %s %s %s", record.Name, record.Type, record.RData))
 			return
@@ -491,13 +514,13 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request, zone
 		RData: req.Data,
 	}
 
-	if routed, ok := s.proposeZoneWrite(w, func() error {
+	if ok, err := s.writeZone(w, func() error {
 		return s.cluster.ProposeUpdateRecord(zoneName, newRecord.Name, newRecord.Type, req.OldData, newRecord.Class, newRecord.TTL, newRecord.RData)
-	}); routed {
-		if !ok {
-			return
-		}
-	} else if err := s.zoneManager.UpdateRecord(zoneName, req.Name, req.Type, req.OldData, newRecord); err != nil {
+	}, func() error {
+		return s.zoneManager.UpdateRecord(zoneName, req.Name, req.Type, req.OldData, newRecord)
+	}); !ok {
+		return
+	} else if err != nil {
 		s.writeError(w, http.StatusNotFound, sanitizeError(err, "Not found"))
 		return
 	}
@@ -599,23 +622,23 @@ func (s *Server) handleDeleteRecord(w http.ResponseWriter, r *http.Request, zone
 			return
 		}
 		// F419: delete exactly this RR; its siblings in the RRset stay.
-		if routed, ok := s.proposeZoneWrite(w, func() error {
+		if ok, err := s.writeZone(w, func() error {
 			return s.cluster.ProposeDeleteRecordData(zoneName, req.Name, req.Type, req.Data)
-		}); routed {
-			if !ok {
-				return
-			}
-		} else if err := s.zoneManager.DeleteRecordData(zoneName, req.Name, req.Type, req.Data); err != nil {
+		}, func() error {
+			return s.zoneManager.DeleteRecordData(zoneName, req.Name, req.Type, req.Data)
+		}); !ok {
+			return
+		} else if err != nil {
 			s.writeError(w, http.StatusNotFound, sanitizeError(err, "Not found"))
 			return
 		}
-	} else if routed, ok := s.proposeZoneWrite(w, func() error {
+	} else if ok, err := s.writeZone(w, func() error {
 		return s.cluster.ProposeDeleteRecord(zoneName, req.Name, req.Type)
-	}); routed {
-		if !ok {
-			return
-		}
-	} else if err := s.zoneManager.DeleteRecord(zoneName, req.Name, req.Type); err != nil {
+	}, func() error {
+		return s.zoneManager.DeleteRecord(zoneName, req.Name, req.Type)
+	}); !ok {
+		return
+	} else if err != nil {
 		s.writeError(w, http.StatusNotFound, sanitizeError(err, "Not found"))
 		return
 	}
@@ -672,13 +695,14 @@ func (s *Server) handleUpdateSOA(w http.ResponseWriter, r *http.Request, zoneNam
 		return
 	}
 
-	if routed, ok := s.proposeZoneWrite(w, func() error {
+	if ok, err := s.writeZone(w, func() error {
 		return s.cluster.ProposeUpdateSOA(zoneName, u)
-	}); routed {
-		if !ok {
-			return
-		}
-	} else if _, err := s.zoneManager.UpdateSOA(zoneName, u); err != nil {
+	}, func() error {
+		_, err := s.zoneManager.UpdateSOA(zoneName, u)
+		return err
+	}); !ok {
+		return
+	} else if err != nil {
 		s.writeSOAError(w, err)
 		return
 	}
@@ -1033,13 +1057,13 @@ func (s *Server) handleBulkPTR(w http.ResponseWriter, r *http.Request, zoneName 
 		}
 		if ch.Action == "override" || ch.Action == "add" {
 			if ch.PTRExist {
-				if routed, ok := s.proposeZoneWrite(w, func() error {
+				if ok, err := s.writeZone(w, func() error {
 					return s.cluster.ProposeDeleteRecord(zoneName, ch.RevRecord, "PTR")
-				}); routed {
-					if !ok {
-						return
-					}
-				} else if err := s.zoneManager.DeleteRecord(zoneName, ch.RevRecord, "PTR"); err != nil {
+				}, func() error {
+					return s.zoneManager.DeleteRecord(zoneName, ch.RevRecord, "PTR")
+				}); !ok {
+					return
+				} else if err != nil {
 					s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to delete existing PTR record: %v", err))
 					return
 				}
@@ -1051,14 +1075,13 @@ func (s *Server) handleBulkPTR(w http.ResponseWriter, r *http.Request, zoneName 
 				TTL:   3600,
 				RData: ch.PTRName,
 			}
-			if routed, ok := s.proposeZoneWrite(w, func() error {
+			if ok, err := s.writeZone(w, func() error {
 				return s.cluster.ProposeAddRecord(zoneName, ptrRec.Name, ptrRec.Type, ptrRec.Class, ptrRec.TTL, ptrRec.RData)
-			}); routed {
-				if !ok {
-					return
-				}
-				added++
-			} else if err := s.zoneManager.AddRecord(zoneName, ptrRec); err != nil {
+			}, func() error {
+				return s.zoneManager.AddRecord(zoneName, ptrRec)
+			}); !ok {
+				return
+			} else if err != nil {
 				exists++
 			} else {
 				added++
@@ -1071,13 +1094,13 @@ func (s *Server) handleBulkPTR(w http.ResponseWriter, r *http.Request, zoneName 
 					existsA++
 					continue
 				}
-				if routed, ok := s.proposeZoneWrite(w, func() error {
+				if ok, err := s.writeZone(w, func() error {
 					return s.cluster.ProposeDeleteRecord(ch.AZone, ch.AName, "A")
-				}); routed {
-					if !ok {
-						return
-					}
-				} else if err := s.zoneManager.DeleteRecord(ch.AZone, ch.AName, "A"); err != nil {
+				}, func() error {
+					return s.zoneManager.DeleteRecord(ch.AZone, ch.AName, "A")
+				}); !ok {
+					return
+				} else if err != nil {
 					s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to delete existing A record: %v", err))
 					return
 				}
@@ -1089,14 +1112,13 @@ func (s *Server) handleBulkPTR(w http.ResponseWriter, r *http.Request, zoneName 
 				TTL:   3600,
 				RData: ch.IP,
 			}
-			if routed, ok := s.proposeZoneWrite(w, func() error {
+			if ok, err := s.writeZone(w, func() error {
 				return s.cluster.ProposeAddRecord(ch.AZone, aRec.Name, aRec.Type, aRec.Class, aRec.TTL, aRec.RData)
-			}); routed {
-				if !ok {
-					return
-				}
-				addedA++
-			} else if err := s.zoneManager.AddRecord(ch.AZone, aRec); err != nil {
+			}, func() error {
+				return s.zoneManager.AddRecord(ch.AZone, aRec)
+			}); !ok {
+				return
+			} else if err != nil {
 				existsA++
 			} else {
 				addedA++

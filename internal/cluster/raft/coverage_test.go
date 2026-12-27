@@ -2400,32 +2400,3 @@ func TestSnapshotterReadSnapshot_RejectsOversizedFields(t *testing.T) {
 		}
 	})
 }
-
-func TestZoneChangeWaitDeadlineBoundary(t *testing.T) {
-	now := time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC)
-	deadline := now.Add(10 * time.Millisecond)
-
-	if zoneChangeWaitTimedOut(now, deadline) {
-		t.Error("wait should not time out before deadline")
-	}
-	if !zoneChangeWaitTimedOut(deadline, deadline) {
-		t.Error("wait should time out at exact deadline")
-	}
-	if !zoneChangeWaitTimedOut(deadline.Add(time.Nanosecond), deadline) {
-		t.Error("wait should time out after deadline")
-	}
-}
-
-func TestZoneChangeWaitDelayClampsToRemainingTimeout(t *testing.T) {
-	now := time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC)
-
-	if got := zoneChangeWaitDelay(now, now.Add(zoneChangeWaitPollInterval+time.Millisecond)); got != zoneChangeWaitPollInterval {
-		t.Errorf("delay = %v, want poll interval %v", got, zoneChangeWaitPollInterval)
-	}
-	if got := zoneChangeWaitDelay(now, now.Add(time.Millisecond)); got != time.Millisecond {
-		t.Errorf("delay = %v, want remaining timeout 1ms", got)
-	}
-	if got := zoneChangeWaitDelay(now, now); got != 0 {
-		t.Errorf("delay = %v, want 0 at deadline", got)
-	}
-}

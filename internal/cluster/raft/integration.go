@@ -15,8 +15,6 @@ import (
 	"github.com/nothingdns/nothingdns/internal/util"
 )
 
-const zoneChangeWaitPollInterval = 5 * time.Millisecond
-
 // ClusterIntegration integrates Raft consensus into the cluster.
 type ClusterIntegration struct {
 	node         *Node
@@ -49,7 +47,11 @@ type ClusterIntegration struct {
 
 	// applyHook, when set, is invoked with each committed ZoneCommand so the
 	// real zone store can be updated. Guarded by mu.
-	applyHook func(ZoneCommand)
+	applyHook func(ZoneCommand) error
+
+	// proposals holds the local callers waiting for the entry at an index to
+	// be applied. Guarded by node.mu.
+	proposals map[Index]*pendingProposal
 
 	// snapshotFn produces the full state-machine snapshot payload (the real
 	// zone store, serialized). Used by the leader to take/send snapshots.
@@ -66,6 +68,29 @@ type ClusterIntegration struct {
 	stopOnce sync.Once // guards Stop() against second-call panic
 	wg       sync.WaitGroup
 }
+
+// pendingProposal is a caller waiting for the outcome of its entry. term tells
+// its entry from one that another leader put at the same index.
+type pendingProposal struct {
+	term   Term
+	result chan error // buffered: the outcome is delivered once
+}
+
+// ApplyError reports that a proposed change was replicated and then refused by
+// this node's zone store. The other nodes apply the same command to the same
+// zones and refuse it too, unless the cause is local (a file that cannot be
+// removed).
+type ApplyError struct{ Err error }
+
+func (e *ApplyError) Error() string { return e.Err.Error() }
+func (e *ApplyError) Unwrap() error { return e.Err }
+
+// errProposalLost and errProposalOutcomeUnknown end the wait for a proposal
+// made by a leader that has been replaced since.
+var (
+	errProposalLost           = errors.New("raft: leadership changed and the change was discarded; retry it")
+	errProposalOutcomeUnknown = errors.New("raft: leadership changed; whether the change was applied is unknown")
+)
 
 // NewClusterIntegration creates a new Raft cluster integration.
 // encryptionKey is a hex-encoded 32-byte AES-256 key used for the
@@ -196,6 +221,7 @@ func NewClusterIntegration(nodeID NodeID, peers []NodeID, peerAddrs map[NodeID]s
 		nodeID:       nodeID,
 		peers:        peers,
 		stopCh:       make(chan struct{}),
+		proposals:    make(map[Index]*pendingProposal),
 	}
 
 	return ci, nil
@@ -409,6 +435,12 @@ func (ci *ClusterIntegration) fastForwardApplied(idx Index) {
 		ci.snapshotGen++
 		ci.appliedIndex = idx
 		ci.lastAppliedTerm = ci.node.lastSnapshotTerm
+		for i, p := range ci.proposals {
+			if i <= idx {
+				p.result <- errProposalOutcomeUnknown
+				delete(ci.proposals, i)
+			}
+		}
 		// The in-memory ledger (ci.stateMachine) only tracks log applies;
 		// an installed snapshot went straight to the real zone store via
 		// the restore fn. The ledger's pre-snapshot contents are now stale
@@ -492,6 +524,7 @@ func (ci *ClusterIntegration) applyLoop() {
 					ci.applyMu.Unlock()
 					break
 				}
+				var applyErr error
 				if e.Term != 0 {
 					// F050 (revised): an apply failure means this node's
 					// state machine is diverging from the committed log.
@@ -504,7 +537,7 @@ func (ci *ClusterIntegration) applyLoop() {
 						ci.applyMu.Unlock()
 						return
 					}
-					ci.runApplyHook(e)
+					applyErr = ci.runApplyHook(e)
 				}
 				ci.node.mu.Lock()
 				if ci.snapshotGen != gen {
@@ -520,10 +553,29 @@ func (ci *ClusterIntegration) applyLoop() {
 				}
 				ci.appliedIndex = e.Index
 				ci.lastAppliedTerm = e.Term
+				ci.resolveProposalLocked(e, applyErr)
 				ci.node.mu.Unlock()
 				ci.applyMu.Unlock()
 			}
 		}
+	}
+}
+
+// resolveProposalLocked hands the outcome of applying e to the caller waiting
+// for that index, if any (F958, F959). Caller must hold ci.node.mu.
+func (ci *ClusterIntegration) resolveProposalLocked(e entry, applyErr error) {
+	p, ok := ci.proposals[e.Index]
+	if !ok {
+		return
+	}
+	delete(ci.proposals, e.Index)
+	switch {
+	case p.term != e.Term:
+		p.result <- errProposalLost
+	case applyErr != nil:
+		p.result <- &ApplyError{Err: applyErr}
+	default:
+		p.result <- nil
 	}
 }
 
@@ -580,23 +632,24 @@ func applyEntryWithRetry(apply func(entry) error, e entry, stopCh <-chan struct{
 }
 
 // runApplyHook decodes a committed normal entry's ZoneCommand and forwards
-// it to the registered apply hook (if any). Runs outside the Raft node lock.
-func (ci *ClusterIntegration) runApplyHook(e entry) {
+// it to the registered apply hook (if any), returning why the zone store
+// refused it. Runs outside the Raft node lock.
+func (ci *ClusterIntegration) runApplyHook(e entry) error {
 	if e.Type != EntryNormal || len(e.Command) == 0 {
-		return
+		return nil
 	}
 	ci.mu.RLock()
 	hook := ci.applyHook
 	ci.mu.RUnlock()
 	if hook == nil {
-		return
+		return nil
 	}
 	var cmd ZoneCommand
 	if err := json.Unmarshal(e.Command, &cmd); err != nil {
 		ci.logger.Errorf("raft: apply-hook decode failed for index=%d: %v", e.Index, err)
-		return
+		return fmt.Errorf("decode command: %w", err)
 	}
-	hook(cmd)
+	return hook(cmd)
 }
 
 // IsLeader returns true if this node is the current leader. It reads the
@@ -627,46 +680,47 @@ func (ci *ClusterIntegration) ProposeZoneChange(cmd ZoneCommand) error {
 // ProposeZoneChangeWait replicates cmd through Raft and blocks until it has
 // been applied locally (so the zone store reflects it) or the timeout
 // elapses. Must be called on the leader — otherwise the underlying propose
-// returns a "not leader" error.
+// returns a "not leader" error. An *ApplyError means the zone store refused the
+// change; any other error after the proposal leaves its outcome open, unless
+// the error says that it was discarded.
 func (ci *ClusterIntegration) ProposeZoneChangeWait(cmd ZoneCommand, timeout time.Duration) error {
 	data, err := json.Marshal(cmd)
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	idx, err := ci.node.ProposeEntry(data, EntryNormal)
+	// Registered under the lock that appended the entry, so the apply loop
+	// cannot get to it first.
+	ci.node.mu.Lock()
+	idx, err := ci.node.proposeEntryLocked(data, EntryNormal)
 	if err != nil {
+		ci.node.mu.Unlock()
 		return err
 	}
-	deadline := time.Now().Add(timeout)
-	for {
-		if ci.AppliedIndex() >= idx {
-			return nil
-		}
-		now := time.Now()
-		if zoneChangeWaitTimedOut(now, deadline) {
-			return fmt.Errorf("raft: zone change at index %d not applied within %s", idx, timeout)
-		}
-		select {
-		case <-ci.stopCh:
-			return fmt.Errorf("raft: shutting down before zone change applied")
-		case <-time.After(zoneChangeWaitDelay(now, deadline)):
-		}
+	p := &pendingProposal{term: ci.node.currentTerm, result: make(chan error, 1)}
+	if old := ci.proposals[idx]; old != nil {
+		// This node lost the entry at idx, and leads again.
+		old.result <- errProposalLost
 	}
-}
+	ci.proposals[idx] = p
+	ci.node.mu.Unlock()
 
-func zoneChangeWaitTimedOut(now, deadline time.Time) bool {
-	return !now.Before(deadline)
-}
-
-func zoneChangeWaitDelay(now, deadline time.Time) time.Duration {
-	if zoneChangeWaitTimedOut(now, deadline) {
-		return 0
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-p.result:
+		return err
+	case <-ci.stopCh:
+		err = fmt.Errorf("raft: shutting down before zone change applied")
+	case <-timer.C:
+		err = fmt.Errorf("raft: zone change at index %d not applied within %s", idx, timeout)
 	}
-	remaining := deadline.Sub(now)
-	if remaining < zoneChangeWaitPollInterval {
-		return remaining
+	ci.node.mu.Lock()
+	defer ci.node.mu.Unlock()
+	if ci.proposals[idx] == p {
+		delete(ci.proposals, idx)
+		return err
 	}
-	return zoneChangeWaitPollInterval
+	return <-p.result // resolved at the last moment
 }
 
 // AppliedIndex returns the highest log index applied to the state machine.
@@ -725,6 +779,15 @@ func (ci *ClusterIntegration) SetSnapshotFns(snapshot func() ([]byte, error), re
 // store stays in sync. Fires for every command type, independent of how the
 // in-memory ledger models it.
 func (ci *ClusterIntegration) SetApplyHook(fn func(ZoneCommand)) {
+	ci.SetApplyFunc(func(cmd ZoneCommand) error {
+		fn(cmd)
+		return nil
+	})
+}
+
+// SetApplyFunc is SetApplyHook for a hook that reports why the zone store
+// refused a command. ProposeZoneChangeWait passes that on to its caller.
+func (ci *ClusterIntegration) SetApplyFunc(fn func(ZoneCommand) error) {
 	ci.mu.Lock()
 	ci.applyHook = fn
 	ci.mu.Unlock()

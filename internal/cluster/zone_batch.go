@@ -282,7 +282,7 @@ func decodeZoneBatch(cmd raft.ZoneCommand) (p *zoneBatchPayload, ok bool, err er
 }
 
 // applyZoneBatchCommand is the apply-hook branch for a batch envelope.
-func (c *Cluster) applyZoneBatchCommand(cmd raft.ZoneCommand, p *zoneBatchPayload, decodeErr error) {
+func (c *Cluster) applyZoneBatchCommand(cmd raft.ZoneCommand, p *zoneBatchPayload, decodeErr error) error {
 	err := decodeErr
 	if err == nil {
 		err = c.applyZoneBatch(cmd.Zone, p)
@@ -293,6 +293,7 @@ func (c *Cluster) applyZoneBatchCommand(cmd raft.ZoneCommand, p *zoneBatchPayloa
 	if p != nil {
 		c.zoneBatches.deliver(p.ID, err)
 	}
+	return err
 }
 
 // applyZoneBatch applies p to zoneName all-or-nothing. Deterministic: depends

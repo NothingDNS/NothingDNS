@@ -369,7 +369,7 @@ func (c *Cluster) initRaft() error {
 
 	// Project committed Raft zone commands onto the local zone store so DNS
 	// data converges across the cluster.
-	c.raft.SetApplyHook(c.applyRaftZoneCommand)
+	c.raft.SetApplyFunc(c.applyRaftZoneCommand)
 
 	// Back Raft snapshots with the real zone store: the leader snapshots the
 	// full zone set, and a follower installs it into its own zone store.
@@ -1319,7 +1319,7 @@ func (c *Cluster) installRestoredZone(z *zone.Zone, booting bool) {
 			// Either the log replay that follows brings the zone up to the
 			// file, or the file was edited while the node was down.
 			write = false
-			c.logger.Warnf("zone %s: %s (serial %d) differs from the cluster's state (serial %d), which is served; the file is kept until the zone's next change", z.Origin, path, old.SOA.Serial, z.SOA.Serial)
+			c.logger.Warnf("zone %s: %s (serial %d) is not at the cluster's last snapshot (serial %d). Later cluster changes are applied next; an edit made to the file while this node was down is not used", z.Origin, path, old.SOA.Serial, z.SOA.Serial)
 		}
 	}
 	c.zoneManager.LoadZone(z, path)
@@ -1350,11 +1350,12 @@ func normalizeClusterZoneName(name string) string {
 // applyRaftZoneCommand projects a committed Raft ZoneCommand onto the local
 // zone store. Runs on every node (leader and followers) as entries are
 // applied, so all replicas converge to the same DNS data. Errors are logged,
-// not fatal — a single bad command must not stall the apply loop.
-func (c *Cluster) applyRaftZoneCommand(cmd raft.ZoneCommand) {
+// not fatal — a single bad command must not stall the apply loop — and returned
+// for the caller that proposed the command.
+func (c *Cluster) applyRaftZoneCommand(cmd raft.ZoneCommand) error {
 	if c.zoneManager == nil {
 		c.logger.Warnf("raft apply: zoneManager not configured, ignoring %s for %s", cmd.Type, cmd.Zone)
-		return
+		return errors.New("zoneManager not configured")
 	}
 	data := ""
 	if len(cmd.RData) > 0 {
@@ -1363,15 +1364,13 @@ func (c *Cluster) applyRaftZoneCommand(cmd raft.ZoneCommand) {
 	// F497: an atomic zone batch travels as a create_zone envelope (see the
 	// rolling-upgrade note in zone_batch.go) and is applied all-or-nothing.
 	if batch, isBatch, decodeErr := decodeZoneBatch(cmd); isBatch {
-		c.applyZoneBatchCommand(cmd, batch, decodeErr)
-		return
+		return c.applyZoneBatchCommand(cmd, batch, decodeErr)
 	}
 	// #19: an SOA edit is a create_zone envelope without nameservers (see
 	// zone_soa.go); with nameservers the payload sets the new zone's SOA.
 	soaPayload, hasSOA, soaErr := decodeZoneSOA(cmd)
 	if hasSOA && len(cmd.Nameservers) == 0 {
-		c.applyZoneSOACommand(cmd, soaPayload, soaErr)
-		return
+		return c.applyZoneSOACommand(cmd, soaPayload, soaErr)
 	}
 	class := cmd.Class
 	if class == "" {
@@ -1402,7 +1401,7 @@ func (c *Cluster) applyRaftZoneCommand(cmd raft.ZoneCommand) {
 		}
 		if len(cmd.Nameservers) == 0 {
 			c.logger.Warnf("raft apply: create_zone for %s missing nameservers", cmd.Zone)
-			return
+			return errors.New("zone has no nameservers")
 		}
 		soa := &zone.SOARecord{
 			TTL: ttl, MName: cmd.Nameservers[0], RName: cmd.AdminEmail,
@@ -1430,11 +1429,12 @@ func (c *Cluster) applyRaftZoneCommand(cmd raft.ZoneCommand) {
 		err = c.zoneManager.DeleteZone(cmd.Zone)
 	default:
 		c.logger.Warnf("raft apply: unknown command type %q for zone %s", cmd.Type, cmd.Zone)
-		return
+		return fmt.Errorf("unknown command type %q", cmd.Type)
 	}
 	if err != nil {
 		c.logger.Warnf("raft apply: %s on zone %s failed: %v", cmd.Type, cmd.Zone, err)
 	}
+	return err
 }
 
 // handleZoneUpdate processes zone update messages received via gossip.

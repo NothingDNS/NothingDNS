@@ -1836,6 +1836,7 @@ and rate limits to the address of the proxy that sent the HTTP request (see
 | 405 | Method not supported (usually with an `Allow` header) |
 | 409 | Conflict (zone or user exists, duplicate upstream, duplicate record or CNAME conflict, change to a user defined in the config file) |
 | 421 | Zone write sent to a Raft follower; the message names the leader when known |
+| 503 | Zone write in a Raft cluster that was not confirmed (no majority, or the leader changed). It may still have been made: read the zone before you retry |
 | 429 | Rate limited, or a login while another login from the same client IP is in flight; see `Retry-After` |
 | 500 | Server-side failure (reload failed, file write failed). A failed write of the users, access-policy or runtime-overrides file leaves the running server unchanged |
 | 503 | The subsystem is disabled or not wired (cache, blocklist, RPZ, cluster, metrics, recursion policy) |

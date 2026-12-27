@@ -799,7 +799,8 @@ rrl:
 - **Restart** — a node restores its latest snapshot and replays only the log
   after it. The snapshot replaces the zones read from zone files and the
   database. A node that has never replicated anything saves a first snapshot of
-  the zones it starts from
+  the zones it starts from. After a crash the changes since the last snapshot
+  (up to 30 seconds) are served again once the node hears from a leader
 - **Transport** — custom binary RPC over TCP on `cluster.bind_addr:gossip_port`
   (see §10.3)
 - **Snapshot transfer** — a snapshot larger than 4 MiB is sent to followers in
@@ -929,11 +930,15 @@ still finds the old log. To avoid one more replay, and to repair a node whose
 zones already differ, upgrade one node at a time, followers first and the leader
 last, with all other nodes running:
 
-1. Stop the node.
-2. Move `raft-wal` and `snapshots` out of its `cluster.data_dir`. Leave
+1. Check that the current leader has a snapshot: its log says `raft: snapshot
+   taken` or `raft: booted from snapshot` since it started. It takes one within
+   30 seconds of a change. Without one it sends its whole log instead, and the
+   node replays it as before.
+2. Stop the node.
+3. Move `raft-wal` and `snapshots` out of its `cluster.data_dir`. Leave
    `raft-hardstate.bin` in place.
-3. Start the new version. The leader sends it a snapshot of all zones.
-4. Compare the zone's SOA serial and records with the leader's before going on
+4. Start the new version. The leader sends it a snapshot of all zones.
+5. Compare the zone's SOA serial and records with the leader's before going on
    to the next node.
 
 The leader's zones are the ones that survive, so check them first. Never do this

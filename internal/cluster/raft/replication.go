@@ -19,7 +19,11 @@ func (n *Node) Propose(command []byte, entryType EntryType) error {
 func (n *Node) ProposeEntry(command []byte, entryType EntryType) (Index, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	return n.proposeEntryLocked(command, entryType)
+}
 
+// proposeEntryLocked is ProposeEntry for a caller that holds n.mu.
+func (n *Node) proposeEntryLocked(command []byte, entryType EntryType) (Index, error) {
 	if n.state != StateLeader {
 		return 0, fmt.Errorf("not leader (state=%s)", n.state)
 	}
