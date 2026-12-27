@@ -586,8 +586,20 @@ func SOAMailbox(email, origin string) (string, error) {
 	return absoluteDomainName(email, origin), nil
 }
 
-// DeleteZone removes a zone entirely.
+// DeleteZone removes a zone entirely. If its file cannot be removed, it changes
+// nothing and returns the error.
 func (m *Manager) DeleteZone(name string) error {
+	return m.deleteZone(name, false)
+}
+
+// DropZone is DeleteZone for a deletion that is already decided elsewhere (the
+// Raft log): a file that cannot be removed is left behind with a warning, but
+// the zone goes out of service (F1018).
+func (m *Manager) DropZone(name string) error {
+	return m.deleteZone(name, true)
+}
+
+func (m *Manager) deleteZone(name string, keepFile bool) error {
 	name = normalizeZoneName(name)
 
 	m.mu.Lock()
@@ -606,8 +618,11 @@ func (m *Manager) DeleteZone(name string) error {
 	path := m.files[name]
 	if path != "" && pathWithinDir(path, m.zoneDir) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			m.mu.Unlock()
-			return fmt.Errorf("delete zone file %s: %w", path, err)
+			if !keepFile {
+				m.mu.Unlock()
+				return fmt.Errorf("delete zone file %s: %w", path, err)
+			}
+			m.warnf("zone: %s deleted, but its file could not be removed (remove it, or a config reload loads it again): %v", name, err)
 		}
 	} else if path != "" {
 		m.warnf("zone: %s deleted; its file %s is outside zone_dir and was kept (remove it from the config to keep the zone deleted)", name, path)

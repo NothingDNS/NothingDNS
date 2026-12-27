@@ -1289,7 +1289,7 @@ func (c *Cluster) restoreZones(data []byte) error {
 			c.zoneManager.RemoveZones(name)
 			continue
 		}
-		if err := c.zoneManager.DeleteZone(name); err != nil {
+		if err := c.zoneManager.DropZone(name); err != nil {
 			return fmt.Errorf("removing zone %s absent from snapshot: %w", name, err)
 		}
 	}
@@ -1426,7 +1426,7 @@ func (c *Cluster) applyRaftZoneCommand(cmd raft.ZoneCommand) error {
 		}
 		err = c.zoneManager.CreateZone(cmd.Zone, ttl, soa, ns)
 	case "delete_zone":
-		err = c.zoneManager.DeleteZone(cmd.Zone)
+		err = c.zoneManager.DropZone(cmd.Zone)
 	default:
 		c.logger.Warnf("raft apply: unknown command type %q for zone %s", cmd.Type, cmd.Zone)
 		return fmt.Errorf("unknown command type %q", cmd.Type)
