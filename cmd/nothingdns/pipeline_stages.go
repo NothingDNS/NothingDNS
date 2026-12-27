@@ -410,6 +410,7 @@ func splitHorizonStage(h *integratedHandler) Stage {
 			if h.serveAuthoritative(m.Zone, w, q) { // handleAuthoritative + DNS64 (F875, F876)
 				return true, nil
 			}
+			break // a CNAME to follow; a parent zone has no say in it (F964)
 		}
 
 		// handleAuthoritative returns false when the name carries a CNAME, as
@@ -485,9 +486,10 @@ func authoritativeStage(h *integratedHandler) Stage {
 				continue // F383
 			}
 			h.logger.Debugf("Checking zone %s for %s", m.name, q.qname)
-			if h.serveAuthoritative(m.z, w, q) { // handleAuthoritative + DNS64 (F875)
-				return true, nil
-			}
+			// The most specific zone alone answers. False means it holds a CNAME,
+			// which cnameStage follows: asking a parent zone next got its
+			// referral to this zone, or its NXDOMAIN (F964).
+			return h.serveAuthoritative(m.z, w, q), nil // handleAuthoritative + DNS64 (F875)
 		}
 		return false, nil
 	}
