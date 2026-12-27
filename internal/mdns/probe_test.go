@@ -144,8 +144,12 @@ func TestStartReprobesRegisteredNames(t *testing.T) {
 		t.Fatal("name registered before Start was not probed after Start")
 	}
 	r.handlePacket(probeReply(t, "early.local."), &net.UDPAddr{IP: net.IPv4(192, 0, 2, 200), Port: DefaultPort})
-	if !waitProbing(r, "early.local", false) {
-		t.Fatal("startup probe did not finish")
+	// Not waitProbing: the name is dropped just after its probe ends, and stays
+	// pending (unanswered) until then.
+	for deadline := time.Now().Add(3 * time.Second); r.isPending(false, "early.local."); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("startup probe did not finish")
+		}
 	}
 	r.hostnamesMu.RLock()
 	kept := r.hostnames["early.local."] != nil
