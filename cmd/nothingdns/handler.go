@@ -1374,6 +1374,11 @@ func (h *integratedHandler) ensureZoneSigners() {
 		return
 	}
 	managed := h.zoneManager.List()
+	for origin, z := range managed {
+		if zonePresigned(z) { // served as signed (F970)
+			delete(managed, origin)
+		}
+	}
 
 	h.zoneSignersMu.RLock()
 	zones := make(map[string]*zone.Zone, len(managed)+len(h.signedViewZones))
@@ -1381,9 +1386,7 @@ func (h *integratedHandler) ensureZoneSigners() {
 		zones[origin] = z
 	}
 	for origin, z := range managed {
-		if !zonePresigned(z) { // served as signed (F970)
-			zones[origin] = z
-		}
+		zones[origin] = z
 	}
 	current := h.zoneSigners
 	var missing []*zone.Zone

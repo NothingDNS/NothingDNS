@@ -323,3 +323,56 @@ func TestOnlineSigningWithDNSKEYInZoneFile(t *testing.T) {
 		t.Errorf("no signer (control): %v", m.Answers)
 	}
 }
+
+// The signers are brought up to date from the zone mutation hook, which now
+// reads the zones. Changes and signed answers must not wait for each other.
+func TestZoneChangesWithSigningOn(t *testing.T) {
+	h := signerSyncHandler(t)
+	h.zoneManager.SetMutationHook(func(string, bool) { h.RebuildZoneTree() })
+	onlineSigningServe(h, onlineSigningZone(t, ""))
+	done := make(chan error, 3)
+	go func() {
+		for i := range 50 {
+			rec := zone.Record{Name: fmt.Sprintf("a%d.%s", i, onlineSigningOrigin), Type: "A", TTL: 300, RData: "192.0.2.9"}
+			if err := h.zoneManager.AddRecord(onlineSigningOrigin, rec); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	go func() {
+		for range 50 { // as after a dynamic update
+			z, _ := h.zoneManager.Get(onlineSigningOrigin)
+			z.Lock()
+			z.DefaultTTL++
+			z.Unlock()
+			h.zoneManager.NotifyMutated(onlineSigningOrigin)
+		}
+		done <- nil
+	}()
+	go func() {
+		for range 50 {
+			q, _ := protocol.NewQuery(1, "www."+onlineSigningOrigin, protocol.TypeA)
+			q.SetEDNS0(4096, true)
+			w := newCaptureWriter("192.0.2.100", "udp")
+			h.ServeDNS(w, q)
+			if w.msg == nil || !dnssecRegSigCovers(w.msg.Answers, protocol.TypeA) {
+				done <- fmt.Errorf("unsigned answer: %v", w.msg)
+				return
+			}
+		}
+		done <- nil
+	}()
+	for range 3 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("zone changes and answers block each other")
+		}
+	}
+	onlineSigningValidate(t, "after the changes", h, signerSyncSigner(h, onlineSigningOrigin).GetKSKs()[0])
+}
