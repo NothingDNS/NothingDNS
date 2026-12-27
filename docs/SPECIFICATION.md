@@ -752,9 +752,11 @@ geodns:
 - Each view has its own zone data
 - ACL-based view matching
 - Default view as fallback
-- A CNAME (also a wildcard one) or DNAME in a view's zone, and an RPZ `CNAME`
-  rule for a client in the view, are followed in the view's zones first, then
+- For a client in a view, a CNAME (also a wildcard one) or DNAME in any local
+  zone, and an RPZ `CNAME` rule, are followed in the view's zones first, then
   outside the view
+- A `DS` query for a zone in a view is answered by its parent zone when the
+  server hosts it, in the view or outside it
 - With `dnssec.signing` a zone configured only in a view is signed like any
   other. Signers are kept per zone name, so the zones of that name in all views
   share the keys. View zones stay as they are when one of that name carries its

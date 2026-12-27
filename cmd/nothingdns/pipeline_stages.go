@@ -395,8 +395,8 @@ func splitHorizonStage(h *integratedHandler) Stage {
 		}
 		sortZonesByLength(viewMatches)
 		for i, m := range viewMatches {
-			if dsAnsweredByParent(q.qtype, q.qname, m.Origin, i < len(viewMatches)-1) {
-				continue // F383
+			if dsAnsweredByParent(q.qtype, q.qname, m.Origin, i < len(viewMatches)-1 || h.hostsParentOutsideView(q.qtype, m.Origin)) {
+				continue // F383, F972
 			}
 			h.logger.Debugf("View %s: checking zone %s for %s", view, m.Origin, q.qname)
 			if h.serveAuthoritative(m.Zone, vzMap, w, q) { // handleAuthoritative + DNS64 (F875, F876)
@@ -411,9 +411,8 @@ func splitHorizonStage(h *integratedHandler) Stage {
 		// the chase never happened, and an authoritative-only server answered
 		// REFUSED ("name is outside all configured zones") for an alias it was
 		// authoritative for. Every CNAME inside a split-horizon view was
-		// unresolvable. The chase stays inside this view: following it across
-		// the whole server would resolve one horizon's aliases against
-		// another's data.
+		// unresolvable. The chase looks in this view first, so an alias does not
+		// resolve against another horizon's data.
 		return h.answerViewCNAME(q, w, vzMap)
 	}
 }
@@ -435,7 +434,24 @@ func (h *integratedHandler) viewFor(w server.ResponseWriter) (string, map[string
 	return view.Name, h.viewZones[view.Name]
 }
 
-// answerViewCNAME resolves a CNAME chain within a single view's zones.
+// hostsParentOutsideView reports whether a zone outside the views is a parent of
+// the view zone at origin. A DS query for a zone only the view holds is that
+// parent's to answer, as when both are in one place (F972).
+func (h *integratedHandler) hostsParentOutsideView(qtype uint16, origin string) bool {
+	if qtype != protocol.TypeDS || h.zoneProvider == nil {
+		return false
+	}
+	h.zonesMu.RLock()
+	defer h.zonesMu.RUnlock()
+	for _, m := range h.zoneProvider.FindZones(origin) {
+		if canonicalize(m.Origin) != canonicalize(origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// answerViewCNAME resolves a CNAME chain that starts in one of a view's zones.
 func (h *integratedHandler) answerViewCNAME(q *query, w server.ResponseWriter, vzMap map[string]*zone.Zone) (bool, error) {
 	result := h.chaseCNAMEForClient(q.qname, vzMap, q.qtype, w.ClientInfo().IP())
 	if result.loopDetected {
@@ -498,7 +514,8 @@ func authoritativeStage(h *integratedHandler) Stage {
 			// The most specific zone alone answers. False means it holds a CNAME,
 			// which cnameStage follows: asking a parent zone next got its
 			// referral to this zone, or its NXDOMAIN (F964).
-			return h.serveAuthoritative(m.z, nil, w, q), nil // handleAuthoritative + DNS64 (F875)
+			_, view := h.viewFor(w)
+			return h.serveAuthoritative(m.z, view, w, q), nil // handleAuthoritative + DNS64 (F875)
 		}
 		return false, nil
 	}
@@ -521,7 +538,10 @@ func cnameStage(h *integratedHandler) Stage {
 			return false, nil // no zone match means this stage doesn't apply
 		}
 
-		result := h.chaseCNAMEForClient(q.qname, nil, q.qtype, w.ClientInfo().IP())
+		// The alias is outside the client's view, its target need not be: a
+		// client gets the address it would get for the target itself (F968).
+		_, view := h.viewFor(w)
+		result := h.chaseCNAMEForClient(q.qname, view, q.qtype, w.ClientInfo().IP())
 		if result.loopDetected {
 			h.logger.Warnf("CNAME loop detected for %s", q.qname)
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeServerFailure, protocol.EDEOtherError, "CNAME loop detected")
@@ -531,7 +551,7 @@ func cnameStage(h *integratedHandler) Stage {
 			// F517/F518: sign each link with its own zone for DO=1; a
 			// negative endpoint carries its zone's SOA and denial proof.
 			sign := hasDOBit(q.msg)
-			tgt := h.resolveChainTarget(w, q.msg, nil, result.targetName, q.qtype, sign)
+			tgt := h.resolveChainTarget(w, q.msg, view, result.targetName, q.qtype, sign)
 			resp := h.buildChainResponse(q.msg, result, tgt, sign)
 
 			handled, err := h.applyRPZResponsePolicyWithError(w, q.msg, q.q, resp, result.targetName)
@@ -539,7 +559,7 @@ func cnameStage(h *integratedHandler) Stage {
 				return handled, err
 			}
 			// F875: DNS64 for a chain that ends without a usable AAAA.
-			if synth, handled, err := h.synthesizeChainDNS64(w, q, nil, result, resp, sign); handled || err != nil {
+			if synth, handled, err := h.synthesizeChainDNS64(w, q, view, result, resp, sign); handled || err != nil {
 				return handled, err
 			} else if synth != nil {
 				resp = synth

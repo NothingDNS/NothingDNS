@@ -40,30 +40,26 @@ func (h *integratedHandler) geoRecord(z *zone.Zone, name string, qtype uint16, c
 }
 
 // chaseCNAMEForClient follows a CNAME chain from name for a qtype query. view
-// holds the zones of a split-horizon view, nil means all local zones: a CNAME
-// must be followed inside the view that answered, or one horizon's aliases
-// would resolve against another horizon's data. GeoDNS rules apply for client:
+// holds the zones of the client's split-horizon view, or is nil. Each name of
+// the chain is looked up as if the client had asked for it: in the view when it
+// holds a zone for the name, else in the other local zones (F968). GeoDNS rules apply for client:
 // a CNAME rule supplies the next link, any other rule for qtype ends the chain.
 //
 // The caller must not hold zonesMu.
 func (h *integratedHandler) chaseCNAMEForClient(name string, view map[string]*zone.Zone, qtype uint16, client net.IP) cnameChainResult {
 	return chaseCNAMEChain(name, func(current string) (*zone.Record, *zone.Zone) {
-		zones := view
-		if zones == nil {
-			h.zonesMu.RLock()
-			defer h.zonesMu.RUnlock()
-			zones = h.localZonesLocked()
+		z := h.chainZone(view, current)
+		if z == nil {
+			return nil, nil
 		}
-		if z := authoritativeZoneIn(zones, current); z != nil {
-			if _, _, _, cut := nameAuthority(z, current, qtype); !cut {
-				if rec := h.geoRecord(z, current, qtype, client); rec != nil {
-					if rec.Type == "CNAME" && qtype != protocol.TypeCNAME {
-						return rec, z
-					}
-					return nil, nil
+		if _, _, _, cut := nameAuthority(z, current, qtype); !cut {
+			if rec := h.geoRecord(z, current, qtype, client); rec != nil {
+				if rec.Type == "CNAME" && qtype != protocol.TypeCNAME {
+					return rec, z
 				}
+				return nil, nil
 			}
 		}
-		return findCNAMEIn(zones, current)
+		return findCNAMEIn(z, current)
 	})
 }

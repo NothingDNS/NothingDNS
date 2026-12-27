@@ -23,7 +23,8 @@ import (
 // across zones, cache, and upstream. cacheHit, when non-nil, is set when the
 // answer came from the authoritative answer cache, so the query log, the
 // dashboard and tracing report it as cached. view holds the zones of the
-// split-horizon view z belongs to, nil means all local zones.
+// client's split-horizon view, or is nil: alias targets are looked up there
+// first, also when z is outside the view.
 func (h *integratedHandler) handleAuthoritative(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, qname string, cacheHit *bool) bool {
 	qtype := q.QType
 
@@ -726,21 +727,15 @@ func chaseCNAMEChain(name string, lookup func(string) (*zone.Record, *zone.Zone)
 	return result
 }
 
-// findCNAMEIn searches one set of zones for a CNAME at name, and returns it
-// with the zone it came from. F519: only the zone authoritative for name
-// (longest origin) is consulted, and not for a name at or below one of its
-// zone cuts or below a DNAME — that data is the child's, or occluded (RFC
-// 6672 §2.4); any zone in map order used to answer.
+// findCNAMEIn returns the CNAME z, the zone authoritative for name (chainZone),
+// holds at name, and z. F519: none for a name at or below one of its zone cuts
+// or below a DNAME — that data is the child's, or occluded (RFC 6672 §2.4).
 //
 // File-loaded zones keep BIND-relative forms in Record.Name/RData ("al" /
 // "www"); the returned copy is qualified against the zone's origin, so callers
 // can build wire answers and follow the chain with absolute names.
-func findCNAMEIn(zones map[string]*zone.Zone, name string) (*zone.Record, *zone.Zone) {
+func findCNAMEIn(z *zone.Zone, name string) (*zone.Record, *zone.Zone) {
 	cname := canonicalize(name)
-	z := authoritativeZoneIn(zones, cname)
-	if z == nil {
-		return nil, nil
-	}
 	if _, _, redirect, cut := nameAuthority(z, cname, protocol.TypeCNAME); redirect || cut {
 		return nil, nil
 	}
