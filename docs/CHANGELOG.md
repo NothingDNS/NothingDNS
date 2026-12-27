@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.2] — 2026-12-27
+
+Bug fixes. After upgrading from 1.5.1:
+
+- If you use GeoDNS rules, clients that reach a rule's name through an alias (`www CNAME cdn`) start to get regional answers.
+- A secondary that already differs from its primary is not repaired by the upgrade; the first entry below says when that can have happened and what to do.
+
 ### Fixed
 
 - **Secondaries could end up with a different zone after a primary's zone went back to an older serial**: the changes recorded for incremental transfers (IXFR) were kept when a zone was deleted and created again, or when an older zone file was loaded. If the new zone then reached a recorded serial through the API or the dashboard, a secondary could be sent the old zone's changes. It then had the primary's serial but not its data, so it saw nothing to fetch. The recorded changes are now dropped when the serial goes back or the zone is removed, and the secondary gets the full zone. Upgrading does not repair a secondary that already differs: change any record on the primary through the API or the dashboard once.
