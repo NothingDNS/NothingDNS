@@ -343,6 +343,11 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/zones/example.com./records \
 The class is always `IN`. Adding a record does not replace existing records
 with the same name and type; it appends another one.
 
+A change is applied and answered with success even if it cannot be written to
+disk (the log has the error). The server tries again every 30 seconds; until
+then a restart would lose the change, and the metric `nothingdns_zones_unsaved`
+is above 0.
+
 **Validation.** The type and RDATA must be readable by the zone-file parser
 (the record is written to the zone file, and an unreadable zone file would stop
 the server from starting): unknown types, `TYPEnnn` and malformed RDATA such as

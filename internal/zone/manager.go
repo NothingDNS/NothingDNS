@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,6 +92,14 @@ type Manager struct {
 	// the file lacks changes the zone has (F726). Kept across RemoveZones,
 	// which a config reload calls before it decides which version to load.
 	fileBehind map[string]bool
+	// kvBehind holds the zones whose last change is not in the persistent
+	// database: its write failed, or there is no database. The value tells
+	// whether that change was the zone's deletion. See Unsaved.
+	kvBehind map[string]bool
+	kv       *KVPersistence // set by KVPersistence.Enable, guarded by mu
+	// saveMu guards fileBehind and kvBehind. Taken last: after mu and
+	// fileWriteMu.
+	saveMu sync.Mutex
 	// fileWriteMu serialises zone file writes, snapshot through rename: two
 	// mutations writing back concurrently could otherwise rename an older
 	// snapshot over a newer one and leave the file without a change (F727).
@@ -132,6 +141,7 @@ func NewManager() *Manager {
 		zones:      make(map[string]*Zone),
 		files:      make(map[string]string),
 		fileBehind: make(map[string]bool),
+		kvBehind:   make(map[string]bool),
 	}
 }
 
@@ -192,8 +202,11 @@ func (m *Manager) NotifyMutated(zoneName string) {
 // m.mu held — see SetMutationHook.
 func (m *Manager) notifyMutation(zoneName string, deleted bool) {
 	m.mu.RLock()
-	hook := m.mutationHook
+	hook, kv := m.mutationHook, m.kv
 	m.mu.RUnlock()
+	if kv == nil && !deleted {
+		m.setKVBehind(zoneName, false, true)
+	}
 	if hook != nil {
 		hook(zoneName, deleted)
 	}
@@ -336,6 +349,9 @@ func (m *Manager) LoadZone(z *Zone, path string) {
 	m.attachZONEMD(z)
 	m.zones[z.Origin] = z
 	m.files[z.Origin] = path
+	// z is what the file holds; a caller that loads something newer writes it
+	// to the file next (PersistZone).
+	m.setFileBehind(z.Origin, false)
 }
 
 // Get returns a zone by name.
@@ -410,7 +426,7 @@ func (m *Manager) Remove(name string) {
 
 	delete(m.zones, name)
 	delete(m.files, name)
-	delete(m.fileBehind, name)
+	m.setFileBehind(name, false)
 }
 
 // Count returns the number of loaded zones.
@@ -513,7 +529,7 @@ func (m *Manager) CreateZone(origin string, defaultTTL uint32, soa *SOARecord, n
 	// Write zone file if zoneDir is set
 	if m.zoneDir != "" {
 		path := filepath.Join(m.zoneDir, sanitizeZoneFileName(origin)+".zone")
-		if err := m.writeZoneFile(z, path); err != nil {
+		if err := m.saveZoneFile(origin, z, path); err != nil {
 			// Zone is loaded in memory; log the error but don't fail the operation
 			m.warnf("zone: failed to persist zone %s to %s: %v", origin, path, err)
 		}
@@ -630,7 +646,8 @@ func (m *Manager) deleteZone(name string, keepFile bool) error {
 
 	delete(m.zones, name)
 	delete(m.files, name)
-	delete(m.fileBehind, name)
+	m.setFileBehind(name, false)
+	m.setKVBehind(name, false, false) // the hook sets it if the deletion fails
 	m.mu.Unlock()
 
 	m.notifyMutation(name, true)
@@ -1096,8 +1113,6 @@ func syncSOARecord(z *Zone) {
 // catalog/IXFR paths, so this fronts every write that ever lands
 // in `zoneDir`.
 func (m *Manager) writeZoneFile(z *Zone, path string) (err error) {
-	m.fileWriteMu.Lock()
-	defer m.fileWriteMu.Unlock()
 	content, err := WriteZone(z)
 	if err != nil {
 		return err
@@ -1196,9 +1211,7 @@ func (m *Manager) PersistZone(zoneName string) error {
 		m.mu.Unlock()
 	}
 
-	err := m.writeZoneFile(z, path)
-	m.setFileBehind(zoneName, err != nil)
-	return err
+	return m.saveZoneFile(zoneName, z, path)
 }
 
 // writeBackZoneFile writes a mutated zone to the file it was loaded from, so
@@ -1215,11 +1228,19 @@ func (m *Manager) writeBackZoneFile(zoneName string, z *Zone) {
 	if path == "" {
 		return
 	}
-	err := m.writeZoneFile(z, path)
-	m.setFileBehind(zoneName, err != nil)
-	if err != nil {
+	if err := m.saveZoneFile(zoneName, z, path); err != nil {
 		m.warnf("zone: failed to persist zone %s to %s: %v", zoneName, path, err)
 	}
+}
+
+// saveZoneFile writes z to path and notes whether the file now has it, both
+// under fileWriteMu, so that the note belongs to the last write.
+func (m *Manager) saveZoneFile(zoneName string, z *Zone, path string) error {
+	m.fileWriteMu.Lock()
+	defer m.fileWriteMu.Unlock()
+	err := m.writeZoneFile(z, path)
+	m.setFileBehind(zoneName, err != nil)
+	return err
 }
 
 // zoneFileSnapshotHook, when set by a test, runs after writeZoneFile has
@@ -1227,13 +1248,97 @@ func (m *Manager) writeBackZoneFile(zoneName string, z *Zone) {
 var zoneFileSnapshotHook func(path string)
 
 func (m *Manager) setFileBehind(zoneName string, behind bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
 	if behind {
 		m.fileBehind[zoneName] = true
 	} else {
 		delete(m.fileBehind, zoneName)
 	}
+}
+
+func (m *Manager) setKVBehind(zoneName string, deleted, behind bool) {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	if behind {
+		m.kvBehind[zoneName] = deleted
+	} else {
+		delete(m.kvBehind, zoneName)
+	}
+}
+
+// fileMissing reports whether zoneName has a file that could not be written
+// and does not exist: a start finds nothing there. The caller holds m.mu.
+func (m *Manager) fileMissing(zoneName string) bool {
+	path := m.files[zoneName]
+	m.saveMu.Lock()
+	behind := m.fileBehind[zoneName]
+	m.saveMu.Unlock()
+	if path == "" || !behind {
+		return false
+	}
+	_, err := os.Lstat(path)
+	return err != nil
+}
+
+// Unsaved returns the zones whose last change is neither in their file nor in
+// the persistent database, so that a restart would lose it (F1021).
+func (m *Manager) Unsaved() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	var names []string
+	for name, deleted := range m.kvBehind {
+		_, live := m.zones[name]
+		if deleted && !live || !deleted && live && (m.files[name] == "" || m.fileBehind[name]) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SaveUnsaved tries again to save the zones that Unsaved names, and to create
+// the file of a zone that has none because its write failed. A file that exists
+// is otherwise left alone: the operator may have edited it since, and the
+// database has the change. It returns the zones that are no longer unsaved.
+func (m *Manager) SaveUnsaved() []string {
+	unsaved := m.Unsaved()
+	retry := make(map[string]bool, len(unsaved))
+	for _, name := range unsaved {
+		retry[name] = true
+	}
+	m.mu.RLock()
+	kv := m.kv
+	for name := range m.zones {
+		if m.fileMissing(name) {
+			retry[name] = true
+		}
+	}
+	m.mu.RUnlock()
+
+	for name := range retry {
+		// Under the read lock, so that a deletion cannot remove the file first
+		// and find it written again.
+		m.mu.RLock()
+		z, live := m.zones[name]
+		if path := m.files[name]; live && path != "" {
+			_ = m.saveZoneFile(name, z, path) // still behind: tried again next time
+		}
+		m.mu.RUnlock()
+		if kv != nil {
+			// After the file, whose existence the database copy records.
+			if live {
+				_ = kv.PersistZone(name)
+			} else {
+				_ = kv.deleteFromKVUnlessLive(name)
+			}
+		}
+	}
+
+	still := m.Unsaved()
+	return slices.DeleteFunc(unsaved, func(name string) bool { return slices.Contains(still, name) })
 }
 
 // FileBehind returns zoneName's current zone when the last write of it to
@@ -1244,9 +1349,11 @@ func (m *Manager) setFileBehind(zoneName string, behind bool) {
 func (m *Manager) FileBehind(zoneName string, fileSerial uint32) *Zone {
 	zoneName = normalizeZoneName(zoneName)
 	m.mu.RLock()
-	behind := m.fileBehind[zoneName]
 	z := m.zones[zoneName]
 	m.mu.RUnlock()
+	m.saveMu.Lock()
+	behind := m.fileBehind[zoneName]
+	m.saveMu.Unlock()
 	if !behind || z == nil {
 		return nil
 	}

@@ -161,7 +161,21 @@ groups:
           severity: critical
         annotations:
           summary: "Error rate above 1%"
+
+      - alert: NothingDNSZonesUnsaved
+        expr: nothingdns_zones_unsaved > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Zone changes cannot be written to disk"
+          description: "{{ $value }} zones have changes that a restart would lose"
 ```
+
+**`NothingDNSZonesUnsaved`: do not restart the server.** Repair the disk first
+(free space, permissions or mount of `storage.data_dir` and `zone_dir`; the log
+says which write failed). The server writes the changes within 30 seconds, and
+the metric returns to 0.
 
 ---
 

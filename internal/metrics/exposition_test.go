@@ -61,6 +61,7 @@ func (w lockProbeWriter) Write(b []byte) (int, error) {
 
 func populated() *MetricsCollector {
 	m := New(Config{Enabled: true})
+	m.SetUnsavedZones(func() int { return 0 })
 	m.RecordQuery("A")
 	m.RecordResponse(0)
 	m.RecordUpstreamQuery("192.0.2.53:53")

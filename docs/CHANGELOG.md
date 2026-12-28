@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Metric `nothingdns_zones_unsaved`**: zones with a change that could not be written to disk and that a restart would lose. The Helm chart has an alert on it (`NothingDNSZonesUnsaved`).
+
 ### Fixed
 
+- **The persistent zone database could lose every zone in it**: if its directory was away for a moment (an unmounted volume) while a zone was changed, the next change after it was back replaced the database with that one zone. Zones that have no zone file were then gone after a restart.
+- **A zone created while `zone_dir` could not be written was gone after a restart**, although the persistent database had it.
+- **A zone change that could not be written to disk stayed unsaved after the disk was repaired**, until the zone's next change; a restart lost it. It is now written again every 30 seconds and at shutdown, and the log names zones whose changes are lost.
 - **Settings that 1.5.2 ignored no longer keep the server from starting or reloading.** 1.5.3 refused them; now the server runs as 1.5.2 did and logs a warning, also with `-validate-config`:
   - an `acl` rule whose `networks:` or `types:` is empty or cannot be read (`any`, or two networks in one string). As in 1.5.2 **such a rule matches every client or query type**, so look for `THE RULE MATCHES EVERY` in the log. A single valid value (`networks: 10.0.0.0/8`) is still applied, as in 1.5.3.
   - with `dnssec.enabled: false`, an invalid `dnssec.signing`: `signature_validity` falls back to `720h`, NSEC3 `iterations` above 150 to 0, an unknown key type to `zsk`; a key without `private_key` is skipped, and without any key the zones are served unsigned.

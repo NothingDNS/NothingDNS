@@ -66,6 +66,15 @@ spec:
             summary: "NothingDNS rate limiting is active"
             description: "Rate limiting has been triggered for {{`{{ $labels.instance }}`}}"
 
+        - alert: NothingDNSZonesUnsaved
+          expr: nothingdns_zones_unsaved > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "NothingDNS cannot write zone changes to disk"
+            description: "{{`{{ $value }}`}} zones on {{`{{ $labels.instance }}`}} have changes that a restart would lose. Repair the disk before restarting the pod"
+
         {{- if .Values.config.cluster.enabled }}
         - alert: NothingDNSClusterNodeDown
           expr: nothingdns_cluster_nodes_alive < 2

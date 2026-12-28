@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/nothingdns/nothingdns/internal/config"
 	"github.com/nothingdns/nothingdns/internal/dnssec"
@@ -338,4 +340,30 @@ func (m *ZoneManager) Manager() *zone.Manager {
 // KVPersistence returns the KV persistence layer.
 func (m *ZoneManager) KVPersistence() *zone.KVPersistence {
 	return m.result.KVPersistence
+}
+
+// unsavedZoneRetryInterval is how often a zone change that could not be written
+// to disk is written again.
+const unsavedZoneRetryInterval = 30 * time.Second
+
+// retryUnsavedZones saves zone changes whose write failed once the disk works
+// again. Before, they stayed in memory until the zone's next change, and a
+// restart lost them although the disk had long been repaired (F1021).
+func retryUnsavedZones(zones *zone.Manager, stop <-chan struct{}, every time.Duration, logger *util.Logger) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			saveUnsavedZones(zones, logger)
+		}
+	}
+}
+
+func saveUnsavedZones(zones *zone.Manager, logger *util.Logger) {
+	if saved := zones.SaveUnsaved(); len(saved) > 0 {
+		logger.Infof("Zone changes that could not be written before are saved now: %s", strings.Join(saved, ", "))
+	}
 }

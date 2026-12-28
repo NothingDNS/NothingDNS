@@ -59,6 +59,9 @@ func (k *KVPersistence) Enable() {
 	manager := k.manager
 	k.mu.Unlock()
 
+	manager.mu.Lock()
+	manager.kv = k
+	manager.mu.Unlock()
 	manager.SetMutationHook(func(zoneName string, deleted bool) {
 		var err error
 		if deleted {
@@ -93,16 +96,23 @@ func (k *KVPersistence) PersistZone(zoneName string) error {
 		return nil // Zone not found
 	}
 
+	// A zone whose file was never written is not the backup of a file: flagged
+	// as one, it was not restored at the next start (F1020).
+	manager.mu.RLock()
+	fileBacked := manager.files[zoneName] != "" && !manager.fileMissing(zoneName)
+	manager.mu.RUnlock()
 	meta := storage.ZoneMeta{
 		Origin:     z.Origin,
 		DefaultTTL: z.DefaultTTL,
-		FileBacked: manager.ZoneFile(zoneName) != "",
+		FileBacked: fileBacked,
 	}
 
 	// Convert zone records to storage.StoredRecord format
 	records := k.zoneToStoredRecords(z)
 
-	if err := store.SaveZone(zoneName, meta, records); err != nil {
+	err := store.SaveZone(zoneName, meta, records)
+	manager.setKVBehind(zoneName, false, err != nil)
+	if err != nil {
 		return fmt.Errorf("KV persist zone %s: %w", zoneName, err)
 	}
 
@@ -203,7 +213,12 @@ func (k *KVPersistence) deleteFromKVUnlessLive(zoneName string) error {
 	if _, live := manager.Get(zoneName); live {
 		return nil
 	}
-	return store.DeleteZone(zoneName)
+	err := store.DeleteZone(zoneName)
+	if errors.Is(err, storage.ErrBucketNotFound) {
+		err = nil // a zone the API never changed has no copy
+	}
+	manager.setKVBehind(zoneName, true, err != nil)
+	return err
 }
 
 // ListKVZones returns all zone origins stored in the KV store.

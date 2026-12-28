@@ -1197,6 +1197,7 @@ reset when the process restarts.
 | `nothingdns_cluster_healthy` | gauge | | `1` when the cluster is healthy, else `0` |
 | `nothingdns_cluster_gossip_messages_sent_total` | counter | | Gossip messages sent |
 | `nothingdns_cluster_gossip_messages_received_total` | counter | | Gossip messages received |
+| `nothingdns_zones_unsaved` | gauge | | Zones whose last change is neither in their zone file nor in the persistent database, because writing failed; a restart would lose it. Writing is tried again every 30 s and at shutdown |
 | `nothingdns_udp_packets_received_total` | counter | | UDP datagrams received |
 | `nothingdns_udp_packets_sent_total` | counter | | UDP datagrams sent |
 | `nothingdns_udp_errors_total` | counter | | UDP errors |

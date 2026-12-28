@@ -63,6 +63,9 @@ type MetricsCollector struct {
 	tcpMsgRecv     uint64
 	tcpErrors      uint64
 
+	// Number of zones with a change that a restart would lose; may be nil.
+	unsavedZones func() int
+
 	// Latency histograms
 	latencyMu    sync.RWMutex
 	latencyHists map[string]*latencyHistogram // by query type
@@ -443,6 +446,12 @@ func (m *MetricsCollector) RecordQueryLatency(qtype string, duration time.Durati
 	// Falls into implicit +Inf bucket (no explicit counter needed)
 }
 
+// SetUnsavedZones sets the function that counts the zones with a change that
+// could not be saved. It is called on every scrape. Set it before Start.
+func (m *MetricsCollector) SetUnsavedZones(count func() int) {
+	m.unsavedZones = count
+}
+
 // SetClusterMetrics sets cluster-related metrics.
 func (m *MetricsCollector) SetClusterMetrics(nodeCount, aliveCount int, healthy bool, gossipSent, gossipRecv uint64) {
 	if !m.config.Enabled {
@@ -652,6 +661,12 @@ func (m *MetricsCollector) render(w *bytes.Buffer) {
 	fmt.Fprintf(w, "# HELP nothingdns_cluster_gossip_messages_received_total Total gossip messages received\n")
 	fmt.Fprintf(w, "# TYPE nothingdns_cluster_gossip_messages_received_total counter\n")
 	fmt.Fprintf(w, "nothingdns_cluster_gossip_messages_received_total %d\n\n", atomic.LoadUint64(&m.clusterGossipRecv))
+
+	if m.unsavedZones != nil {
+		fmt.Fprintf(w, "# HELP nothingdns_zones_unsaved Zones with a change that could not be written to disk and would be lost by a restart\n")
+		fmt.Fprintf(w, "# TYPE nothingdns_zones_unsaved gauge\n")
+		fmt.Fprintf(w, "nothingdns_zones_unsaved %d\n\n", m.unsavedZones())
+	}
 
 	// Transport metrics
 	fmt.Fprintf(w, "# HELP nothingdns_udp_packets_received_total Total UDP packets received\n")

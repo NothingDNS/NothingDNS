@@ -632,6 +632,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 		AuthToken: cfg.Metrics.AuthToken,
 	})
 	upstreamManager.CountQueries(metricsCollector)
+	metricsCollector.SetUnsavedZones(func() int { return len(zoneManagerInstance.Unsaved()) })
 	if err := metricsCollector.Start(); err != nil {
 		if cfg.Metrics.Enabled {
 			return fmt.Errorf("starting metrics server: %w", err)
@@ -1142,6 +1143,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	startStatsCollector(transports, metricsCollector, stopCh)
+	go retryUnsavedZones(zoneManagerInstance, stopCh, unsavedZoneRetryInterval, logger)
 	reloadState.setTransports(transports)
 
 	// Notify on load (F568): now that the transports are listening, send
@@ -1244,6 +1246,13 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 				// A SIGHUP may have replaced the DDNS handler (F583).
 				if d := handler.currentDDNSHandler(); d != nil {
 					d.Close()
+				}
+
+				// Nothing changes zones any more: last chance for a change
+				// that could not be written so far (F1021).
+				saveUnsavedZones(zoneManagerInstance, logger)
+				if lost := zoneManagerInstance.Unsaved(); len(lost) > 0 {
+					logger.Errorf("Zones with changes that could not be saved and ARE LOST now: %s", strings.Join(lost, ", "))
 				}
 
 				// Stop mDNS responder

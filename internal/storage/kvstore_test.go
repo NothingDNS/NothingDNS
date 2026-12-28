@@ -652,7 +652,9 @@ func TestKVStoreRollback(t *testing.T) {
 	}
 }
 
-func TestKVStoreRollbackReportsReloadError(t *testing.T) {
+// A rollback does not depend on the data file: a damaged one neither fails it
+// nor changes what the store holds (F1022).
+func TestKVStoreRollbackWithDamagedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 
 	store, err := OpenKVStore(path)
@@ -686,16 +688,27 @@ func TestKVStoreRollbackReportsReloadError(t *testing.T) {
 		t.Fatalf("corrupt data file: %v", err)
 	}
 
-	err = tx.Rollback()
-	if err == nil {
-		t.Fatal("Rollback should report reload failure")
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("Rollback: %v", err)
 	}
-	if !strings.Contains(err.Error(), "reload data during rollback") {
-		t.Fatalf("Rollback error should include reload context, got: %v", err)
+	if err := store.View(func(tx *Tx) error {
+		if tx.Bucket([]byte("transient")) != nil {
+			t.Error("transient bucket: EXPECTED it rolled back")
+		}
+		b := tx.Bucket([]byte("test"))
+		if b == nil {
+			t.Fatal("test bucket: EXPECTED it kept")
+		}
+		if v := b.Get([]byte("key")); string(v) != "value" {
+			t.Errorf("EXPECTED value ACTUAL %q", v)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestKVStoreUpdateReportsRollbackFailure(t *testing.T) {
+func TestKVStoreFailedUpdateWithDamagedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 
 	store, err := OpenKVStore(path)
@@ -731,8 +744,20 @@ func TestKVStoreUpdateReportsRollbackFailure(t *testing.T) {
 	if !errors.Is(err, callbackErr) {
 		t.Fatalf("Update error should include callback error, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "rollback failed") {
-		t.Fatalf("Update error should include rollback failure context, got: %v", err)
+	if err := store.View(func(tx *Tx) error {
+		if tx.Bucket([]byte("transient")) != nil {
+			t.Error("transient bucket: EXPECTED it rolled back")
+		}
+		b := tx.Bucket([]byte("test"))
+		if b == nil {
+			t.Fatal("test bucket: EXPECTED it kept")
+		}
+		if v := b.Get([]byte("key")); string(v) != "value" {
+			t.Errorf("EXPECTED value ACTUAL %q", v)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

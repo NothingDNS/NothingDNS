@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -112,11 +113,17 @@ type bucketData struct {
 	Buckets map[string]*bucketData
 }
 
-func newBucketData() *bucketData {
-	return &bucketData{
-		Entries: make(map[string][]byte),
-		Buckets: make(map[string]*bucketData),
+// clone copies the bucket tree. The values are shared: nothing changes one in
+// place (Put stores a new copy).
+func (d *bucketData) clone() *bucketData {
+	c := &bucketData{Entries: maps.Clone(d.Entries), Buckets: make(map[string]*bucketData, len(d.Buckets))}
+	if c.Entries == nil {
+		c.Entries = make(map[string][]byte)
 	}
+	for name, sub := range d.Buckets {
+		c.Buckets[name] = sub.clone()
+	}
+	return c
 }
 
 // KVBucket represents a collection of key-value pairs
@@ -140,6 +147,7 @@ type Tx struct {
 	closed         bool
 	txid           uint64
 	commitHandlers []func()
+	before         *bucketData // the store's contents when a writable tx began
 }
 
 // OpenKVStore opens or creates a key-value store.
@@ -637,6 +645,8 @@ func (s *KVStore) Begin(writable bool) (*Tx, error) {
 	if writable {
 		s.rwtx = tx
 		s.txid++
+		tx.before = s.root
+		s.root = s.root.clone()
 	}
 
 	// Insert under the dedicated txsMu so concurrent Begin(false) calls
@@ -793,19 +803,13 @@ func (tx *Tx) Commit() error {
 		return nil
 	}
 
-	// Writable: persist first. If the save fails, revert the in-memory state to
-	// the last durable version (mirroring Rollback) before releasing the lock —
+	// Writable: persist first. If the save fails, revert the in-memory state
+	// (as Rollback does) before releasing the lock —
 	// otherwise the mutated-but-unpersisted `root` stays visible to every future
 	// transaction and is lost on crash, violating atomicity & durability.
 	if err := tx.store.save(); err != nil {
 		tx.store.rwtx = nil
-		if rerr := tx.store.load(); rerr != nil {
-			if os.IsNotExist(rerr) {
-				tx.store.root = newBucketData()
-			} else {
-				util.Warnf("kvstore: failed to reload data after failed commit: %v", rerr)
-			}
-		}
+		tx.store.root = tx.before
 		tx.closed = true
 		tx.store.removeTx(tx)
 		atomic.AddInt64(&tx.store.stats.OpenTxCount, -1)
@@ -850,24 +854,17 @@ func (tx *Tx) Rollback() error {
 		return nil
 	}
 
-	// Writable: discard in-memory changes by re-loading from disk under the
-	// still-held exclusive lock.
-	var rollbackErr error
+	// Writable: discard the changes. The contents were read back from disk
+	// before, where a file that was away for a moment (an unmounted volume)
+	// counted as an empty store, and the next commit wrote that (F1022).
 	tx.store.rwtx = nil
-	if err := tx.store.load(); err != nil {
-		if os.IsNotExist(err) {
-			tx.store.root = newBucketData()
-		} else {
-			rollbackErr = fmt.Errorf("reload data during rollback: %w", err)
-			util.Warnf("kvstore: %v", rollbackErr)
-		}
-	}
+	tx.store.root = tx.before
 
 	tx.closed = true
 	tx.store.removeTx(tx)
 	atomic.AddInt64(&tx.store.stats.OpenTxCount, -1)
 	tx.store.mu.Unlock()
-	return rollbackErr
+	return nil
 }
 
 // removeTx removes a transaction from the store's txs slice to prevent unbounded memory growth.
