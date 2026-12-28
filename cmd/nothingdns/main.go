@@ -1503,9 +1503,6 @@ func loadConfiguredSigningKey(keyConfig config.KeyConfig) (*dnssec.SigningKey, e
 		PublicKey: publicKey,
 	}
 	keyTag := protocol.CalculateKeyTag(dnskey.Flags, dnskey.Algorithm, dnskey.PublicKey)
-	if keyTag == 0 {
-		return nil, fmt.Errorf("DNSSEC key tag must not be zero")
-	}
 
 	return &dnssec.SigningKey{
 		PrivateKey: privKey,

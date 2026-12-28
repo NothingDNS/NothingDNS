@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -277,6 +278,40 @@ func TestOnlineSigningKeys(t *testing.T) {
 			}
 			onlineSigningValidate(t, c.name, h, ksk)
 		}
+	}
+}
+
+// The key tag is a checksum over the key, and 0 is a tag like any other (RFC
+// 4034 appendix B). About one key in 65,536 has it; such a key was refused and
+// its zone served unsigned (F1026).
+func TestOnlineSigningWithKeyTagZero(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		seed uint32
+		zero bool
+	}{{"another tag (control)", 1, false}, {"tag 0", 31817, true}} {
+		seed := make([]byte, ed25519.SeedSize)
+		binary.BigEndian.PutUint32(seed, c.seed)
+		der, err := x509.MarshalPKCS8PrivateKey(ed25519.NewKeyFromSeed(seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "k.pem")
+		if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h := signerSyncHandler(t)
+		h.config.DNSSEC.Signing.Keys = []config.KeyConfig{{PrivateKey: file, Algorithm: protocol.AlgorithmED25519, Type: "ksk"}}
+		onlineSigningServe(h, onlineSigningZone(t, ""))
+		signer := signerSyncSigner(h, onlineSigningOrigin)
+		if signer == nil {
+			t.Fatalf("%s: the zone is served unsigned", c.name)
+		}
+		key := signer.GetKSKs()[0]
+		if (key.KeyTag == 0) != c.zero {
+			t.Fatalf("%s: setup: key tag %d", c.name, key.KeyTag)
+		}
+		onlineSigningValidate(t, c.name, h, key)
 	}
 }
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A zone was served unsigned if its signing key has the key tag 0**, a valid tag that about one key in 65,536 has. The log said `DNSSEC key tag must not be zero`. Keys made with `dnsctl` were rarely affected, because it does not generate such keys.
+
 ## [1.6.1] — 2026-12-28
 
 Corrects `config.example.yaml`: several of its examples kept the server from starting, or did nothing, once they were turned on. If you copied `upstream.quic` from it: that setting does not exist, and your queries to upstream servers are not encrypted.
