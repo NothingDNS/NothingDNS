@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] — 2026-12-28
+
+Corrects `config.example.yaml`: several of its examples kept the server from starting, or did nothing, once they were turned on. If you copied `upstream.quic` from it: that setting does not exist, and your queries to upstream servers are not encrypted.
+
 ### Fixed
 
 - **The blocklist could not be turned on in `config.example.yaml`**: with `enabled: true` and `files:` or `urls:` left empty (only comments below it), the server did not start, because the empty list was read as one empty entry. The same holds for `rpz.files`, `cluster.seed_nodes`, `transfer.allow_list` (empty: nobody may transfer) and `transfer.also_notify`.
