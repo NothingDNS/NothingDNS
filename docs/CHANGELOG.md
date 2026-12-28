@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Metric `nothingdns_zones_unsaved`**: zones with a change that could not be written to disk and that a restart would lose. The Helm chart has an alert on it (`NothingDNSZonesUnsaved`).
+- **`dnssec.signing.renew_serial`**: secondaries of a zone the server signs kept signatures until they expired (30 days by default) if the zone did not change, and validating resolvers then rejected their answers. With this setting the server raises the serial in time, so that secondaries fetch new signatures. It is off by default because it rewrites the zone files, without their comments; the server warns at start if it signs zones and transfers are configured.
 
 ### Fixed
 

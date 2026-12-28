@@ -58,7 +58,7 @@ eder ve çalışan durum değişmez.
 | `zones` (eklenen/değişen/kaldırılan dosyalar), `views` | dinleyiciler: adres/port/worker'lar, `server.tls.enabled`, `server.quic.*`, `server.xot.*` (sertifika içeriği hariç), `server.http.*` (auth token/kullanıcılar, CORS, DoH/DoWS/ODoH uç noktaları dahil) |
 | `upstream` (istemci ve load balancer yeniden kurulur), `resolution.timeout` dahil | |
 | iteratif resolver yeniden kurulur: `resolution.recursive` (true→false iteratif çözümlemeyi hemen durdurur, false→true başlatır), `root_hints`, `max_depth`, `timeout`, `edns0_buffer_size`, `qname_minimization`, `use_0x20` ve `dnssec.enabled`'a bağlı DO biti; uçuştaki sorgular eski resolver'da tamamlanır | `logging.output`, `logging.query_log`, `logging.query_log_file` |
-| `resolution.authoritative_only` (her istekte okunur) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (zone imzalayıcıları başlangıçta kurulur) |
+| `resolution.authoritative_only` (her istekte okunur) | `dnssec.signing.enabled`, `signing.keys`, `signing.renew_serial`, `signing.signature_validity` (zone imzalayıcıları başlangıçta kurulur) |
 | `cache.enabled`, `size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (çalışan cache'e uygulanır; içerik korunur) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
 | `logging.level`, `logging.format` | `idna.check_joiner`, `upstream.failover_timeout` (etkisiz, kullanımdan kaldırıldı) |
 | `idna.enabled`, `use_std3_rules`, `allow_unassigned`, `check_bidi` | |
@@ -236,6 +236,7 @@ yeniden başlatma gerekir.
 | `require_dnssec` | bool | `false` | evet | DNSSEC zorunlu — imzasız cevaplar SERVFAIL |
 | `signing.enabled` | bool | `false` | hayır (bir zone'un imzalayıcısı, zone başlangıçta ya da reload ile eklendiğinde kurulur ve yeniden başlatmaya kadar değişmez) | Yetkili zone'ları (yalnızca bir view'da tanımlı olanlar dahil) imzala; kendi imzalarını taşıyan zone'lar oldukları gibi sunulur; `dnssec.enabled` (doğrulama) kapalıyken de çalışır |
 | `signing.signature_validity` | duration | `720h` | hayır | İmza geçerlilik süresi (sorgu anındaki ve aktarılan imzalar) |
+| `signing.renew_serial` | bool | `false` | hayır | İkincil sunuculardaki imzaların süresi dolmasın diye, imzalanan zone'ların SOA serial'ı `signature_validity` süresinin yarısında bir artırılır. Zone dosyası yeniden yazılır (yorumlar silinir); dosyayı başka yerde düzenliyorsanız serial'ı sunucunun ulaştığı değerin üstüne çıkarın. Raft kümesinde lider yapar; `consensus_mode: swim` ile etkisizdir. Bkz. SPECIFICATION §7.2a |
 | `signing.keys` | []object | — | hayır | KSK/ZSK key tanımları (`private_key`, `type`, `algorithm`). Tüm KSK'lar DNSKEY kümesini, tüm ZSK'lar diğer verileri imzalar; ZSK yoksa verileri de KSK, KSK yoksa DNSKEY kümesini de ZSK imzalar |
 | `signing.nsec3.iterations` | int | `0` | evet | NSEC3 iteration sayısı; en fazla 150 (daha büyük değerler doğrulamada reddedilir, RFC 9276), önerilen 0 |
 | `signing.nsec3.salt` | string | "" | evet | NSEC3 salt (hex) |
@@ -244,9 +245,8 @@ yeniden başlatma gerekir.
 `signing.nsec3` bloğu yazıldığında sunucunun **çevrim içi** (sorgu anında)
 imzalanan negatif yanıtları NSEC yerine NSEC3 (RFC 5155) taşır ve apex'te
 NSEC3PARAM yanıtlanır; ayar her sorguda okunduğu için SIGHUP ile mod hemen
-değişir. Blok yoksa NSEC kullanılır. `signature_validity` ve `nsec3`
-denetimleri yalnızca `dnssec.enabled` ve `signing.enabled` birlikte açıkken
-yapılır.
+değişir. Blok yoksa NSEC kullanılır. Geçersiz `signature_validity`
+ve `nsec3` değerleri `dnssec.enabled` açıkken hata, kapalıyken uyarıdır.
 
 **Doğrulama iş sınırları (yapılandırılamaz, tasarım gereği):** KeyTrap
 (CVE-2023-50387) ve NSEC3 hash taşması (CVE-2023-50868) saldırılarına karşı

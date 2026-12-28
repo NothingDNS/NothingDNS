@@ -187,10 +187,23 @@ func TestAPIStatus(t *testing.T) {
 	server.Stop()
 }
 
+// freeAddr returns an address nothing listens on. Fixed ports made two runs of
+// this package on one machine fail each other.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
 func TestAPICacheFlush(t *testing.T) {
+	addr := freeAddr(t)
 	cfg := config.HTTPConfig{
 		Enabled:   true,
-		Bind:      "127.0.0.1:18082",
+		Bind:      addr,
 		AuthToken: "test-token",
 	}
 
@@ -204,10 +217,12 @@ func TestAPICacheFlush(t *testing.T) {
 
 	server := NewServer(cfg, nil, c, nil, nil, nil, nil)
 	token := attachTestAuth(server)
-	server.Start()
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(100 * time.Millisecond)
 
-	req, _ := http.NewRequest("POST", "http://127.0.0.1:18082/api/v1/cache/flush", nil)
+	req, _ := http.NewRequest("POST", "http://"+addr+"/api/v1/cache/flush", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -233,18 +248,21 @@ func TestAPICacheFlush(t *testing.T) {
 }
 
 func TestAPIAuth(t *testing.T) {
+	addr := freeAddr(t)
 	cfg := config.HTTPConfig{
 		Enabled:   true,
-		Bind:      "127.0.0.1:18083",
+		Bind:      addr,
 		AuthToken: "test-token-123",
 	}
 
 	server := NewServer(cfg, nil, nil, nil, nil, nil, nil)
-	server.Start()
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(100 * time.Millisecond)
 
 	// Test without auth
-	resp, err := http.Get("http://127.0.0.1:18083/api/v1/status")
+	resp, err := http.Get("http://" + addr + "/api/v1/status")
 	if err != nil {
 		t.Fatalf("Failed to request: %v", err)
 	}
@@ -255,7 +273,7 @@ func TestAPIAuth(t *testing.T) {
 	}
 
 	// Test with auth header
-	req, _ := http.NewRequest("GET", "http://127.0.0.1:18083/api/v1/status", nil)
+	req, _ := http.NewRequest("GET", "http://"+addr+"/api/v1/status", nil)
 	req.Header.Set("Authorization", "Bearer test-token-123")
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
@@ -268,7 +286,7 @@ func TestAPIAuth(t *testing.T) {
 	}
 
 	// Test with query param (should be rejected - security fix)
-	resp, err = http.Get("http://127.0.0.1:18083/api/v1/status?token=test-token-123")
+	resp, err = http.Get("http://" + addr + "/api/v1/status?token=test-token-123")
 	if err != nil {
 		t.Fatalf("Failed to request: %v", err)
 	}

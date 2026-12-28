@@ -300,6 +300,11 @@ dnssec:
     # Signature validity (Go duration: s/m/h only, no "d" unit; 168h = 7 days)
     signature_validity: 168h
 
+    # Raise the serial of signed zones every half signature_validity, so that
+    # secondaries fetch new signatures before theirs expire. Rewrites the zone
+    # files, without their comments.
+    renew_serial: false
+
     # Signing keys (a KSK and a ZSK, or a single key for both)
     keys:
       # - private_key: /etc/nothingdns/dnssec/Kexample.com.+013+12345.private

@@ -1145,6 +1145,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 	startStatsCollector(transports, metricsCollector, stopCh)
 	go retryUnsavedZones(zoneManagerInstance, stopCh, unsavedZoneRetryInterval, logger)
 	reloadState.setTransports(transports)
+	go newSerialRenewer(cfg, handler, zoneManagerInstance, clusterMgr, logger).run(stopCh)
 
 	// Notify on load (F568): now that the transports are listening, send
 	// NOTIFY for every served zone so secondaries pick up changes made while

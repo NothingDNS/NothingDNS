@@ -37,6 +37,10 @@ type SigningConfig struct {
 
 	// Signature validity period (e.g., "30d")
 	SignatureValidity string `yaml:"signature_validity"`
+
+	// Raise the serial of signed zones before the signatures that secondaries
+	// hold expire
+	RenewSerial bool `yaml:"renew_serial"`
 }
 
 // KeyConfig holds a DNSSEC key file configuration.
@@ -116,6 +120,7 @@ func unmarshalDNSSEC(node *Node, cfg *DNSSECConfig) error {
 	if signingNode := node.Get("signing"); signingNode != nil {
 		cfg.Signing.Enabled = getBool(signingNode, "enabled", cfg.Signing.Enabled)
 		cfg.Signing.SignatureValidity = signingNode.GetString("signature_validity")
+		cfg.Signing.RenewSerial = getBool(signingNode, "renew_serial", cfg.Signing.RenewSerial)
 
 		// Parse keys
 		keyItems, err := listItems(signingNode, "keys", reflect.TypeOf(KeyConfig{}))

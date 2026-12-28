@@ -552,8 +552,17 @@ the data:
   record in the stream is recomputed over the signed zone (RFC 8976 §3.5).
 - The transferred signatures, like those made at query time, are valid for
   `dnssec.signing.signature_validity` (default 30 days), and a secondary only transfers again when the serial
-  changes: change the zone, or bump the serial with `PUT /zones/{zone}/soa`
-  (`dnsctl zone soa`), well before they expire.
+  changes. With `dnssec.signing.renew_serial: true` the server raises the
+  serial of each zone it signs once it is half of that validity old, which
+  notifies the secondaries. The age is kept in `<storage.data_dir>/zone_serials.json`,
+  so restarts do not reset it; the first start with the setting raises every
+  serial once. In a Raft cluster the leader does it; with
+  `cluster.consensus_mode: swim` the setting has no effect. Like an API change,
+  this rewrites the zone file, without its comments, and a file edited
+  elsewhere needs a serial above the one the server has reached. It is
+  therefore off by default. The server then warns at start if it signs zones and
+  transfers are configured: change the zone, or bump the serial with
+  `PUT /zones/{zone}/soa` (`dnsctl zone soa`), well before they expire.
 
 ### 7.3 NOTIFY (RFC 1996)
 - Primary notifies secondaries on every SOA serial change of a transferable
@@ -1315,7 +1324,7 @@ untouched. Queries are not interrupted.
 | `zones` (files added, changed, removed), `views` | listeners: addresses/ports/workers, `server.tls.enabled`, `server.quic.*`, `server.xot.*` (except certificate contents), all of `server.http.*` (auth token, users, CORS origins, DoH/DoWS/ODoH endpoints) |
 | `upstream` (client and load balancer rebuilt, incl. anycast `topology.*`, and `resolution.timeout`) | |
 | the iterative resolver, rebuilt and swapped atomically: `resolution.recursive` (true→false stops iterative resolution at once, false→true starts it), `root_hints`, `max_depth`, `timeout`, `edns0_buffer_size`, `qname_minimization`, `use_0x20`, and the DO bit from `dnssec.enabled`; in-flight queries finish on the old instance | `logging.output`, `logging.query_log`, `logging.query_log_file` |
-| `resolution.authoritative_only` (read per request) | `dnssec.signing.enabled`, `signing.keys`, `signing.signature_validity` (a zone's signer is built when the zone or view zone is added, at start or by a reload, and kept until restart) |
+| `resolution.authoritative_only` (read per request) | `dnssec.signing.enabled`, `signing.keys`, `signing.renew_serial`, `signing.signature_validity` (a zone's signer is built when the zone or view zone is added, at start or by a reload, and kept until restart) |
 | `cache.enabled`, `size`, `default_ttl`, `max_ttl`, `min_ttl`, `negative_ttl`, `prefetch`, `prefetch_threshold`, `serve_stale`, `stale_grace_secs` (applied to the running cache; its contents are kept) | `metrics.*`, `tracing.*`, `odoh.*`, `memory_limit_mb` |
 | `logging.level`, `logging.format` | `idna.check_joiner`, `upstream.failover_timeout` (deprecated, no effect) |
 | `idna.enabled`, `use_std3_rules`, `allow_unassigned`, `check_bidi` | |
@@ -1379,6 +1388,7 @@ directories:
 ```
 <storage.data_dir>/
 ├── data.db              # key-value store (API-created zones)
+├── zone_serials.json    # age of the serials of signed zones (dnssec.signing.renew_serial)
 ├── users.json           # dashboard users (server.http.users_file)
 ├── access_policy.json   # ACL and recursion allow list edited through the API
 └── runtime_overrides.json  # settings changed through PUT /api/v1/config/*

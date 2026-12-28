@@ -65,7 +65,11 @@ func keyReloadBoot(t *testing.T, dir string, cfg func(port int) string) (chan os
 		deadline := time.Now().Add(15 * time.Second)
 		for {
 			if s, err := notifyE2ESOASerial(addr); err == nil && s == 1 {
-				return sigCh, cfgPath, dnsPort
+				// UDP answers before the TCP listener is open.
+				if conn, err := net.Dial("tcp", addr); err == nil {
+					conn.Close()
+					return sigCh, cfgPath, dnsPort
+				}
 			}
 			select {
 			case err := <-bootDone:

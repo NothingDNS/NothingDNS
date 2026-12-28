@@ -1421,9 +1421,10 @@ func TestNewServer(t *testing.T) {
 // TestStartStop tests the Start and Stop methods
 func TestStartStop(t *testing.T) {
 	t.Run("start and stop with enabled server", func(t *testing.T) {
+		addr := freeAddr(t)
 		cfg := config.HTTPConfig{
 			Enabled: true,
-			Bind:    "127.0.0.1:18090",
+			Bind:    addr,
 		}
 
 		server := NewServer(cfg, nil, nil, nil, nil, nil, nil)
@@ -1436,7 +1437,7 @@ func TestStartStop(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 
 		// Verify server is running
-		resp, err := http.Get("http://127.0.0.1:18090/health")
+		resp, err := http.Get("http://" + addr + "/health")
 		if err != nil {
 			t.Fatalf("Failed to reach server: %v", err)
 		}
@@ -1484,9 +1485,10 @@ func TestStartStop(t *testing.T) {
 	})
 
 	t.Run("multiple stop calls", func(t *testing.T) {
+		addr := freeAddr(t)
 		cfg := config.HTTPConfig{
 			Enabled: true,
-			Bind:    "127.0.0.1:18093",
+			Bind:    addr,
 		}
 
 		server := NewServer(cfg, nil, nil, nil, nil, nil, nil)
@@ -1512,20 +1514,23 @@ func TestStartStop(t *testing.T) {
 // TestMiddlewareChain tests that middleware is applied in correct order
 func TestMiddlewareChain(t *testing.T) {
 	t.Run("CORS headers present even with auth failure", func(t *testing.T) {
+		addr := freeAddr(t)
 		cfg := config.HTTPConfig{
 			Enabled:        true,
-			Bind:           "127.0.0.1:18094",
+			Bind:           addr,
 			AuthToken:      "secret",
 			AllowedOrigins: []string{"*"},
 		}
 
 		server := NewServer(cfg, nil, nil, nil, nil, nil, nil)
-		server.Start()
+		if err := server.Start(); err != nil {
+			t.Fatal(err)
+		}
 		time.Sleep(50 * time.Millisecond)
 		defer server.Stop()
 
 		// Make request without auth
-		resp, err := http.Get("http://127.0.0.1:18094/api/v1/status")
+		resp, err := http.Get("http://" + addr + "/api/v1/status")
 		if err != nil {
 			t.Fatalf("Failed to make request: %v", err)
 		}
@@ -1569,7 +1574,9 @@ func TestIntegration(t *testing.T) {
 
 		server := NewServer(cfg, nil, c, reloadFunc, nil, nil, nil)
 		token := attachTestAuth(server)
-		server.Start()
+		if err := server.Start(); err != nil {
+			t.Fatal(err)
+		}
 		time.Sleep(50 * time.Millisecond)
 		defer server.Stop()
 
@@ -1639,7 +1646,9 @@ func TestIntegration(t *testing.T) {
 		}
 
 		server := NewServer(cfg, nil, nil, nil, nil, nil, nil)
-		server.Start()
+		if err := server.Start(); err != nil {
+			t.Fatal(err)
+		}
 		time.Sleep(50 * time.Millisecond)
 		defer server.Stop()
 
@@ -1678,7 +1687,9 @@ func TestErrorResponseFormat(t *testing.T) {
 
 	server := NewServer(cfg, nil, c, nil, nil, nil, nil)
 	token := attachTestAuth(server)
-	server.Start()
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(50 * time.Millisecond)
 	defer server.Stop()
 
@@ -1742,7 +1753,9 @@ func TestOptionsPreflight(t *testing.T) {
 	}
 
 	server := NewServer(cfg, nil, nil, nil, nil, nil, nil)
-	server.Start()
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(50 * time.Millisecond)
 	defer server.Stop()
 
@@ -1787,7 +1800,9 @@ func TestConcurrentRequests(t *testing.T) {
 	c := cache.New(cacheCfg)
 
 	server := NewServer(cfg, nil, c, nil, nil, nil, nil)
-	server.Start()
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(50 * time.Millisecond)
 	defer server.Stop()
 
