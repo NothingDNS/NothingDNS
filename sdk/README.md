@@ -15,7 +15,7 @@ the server.
 | [C#](csharp/) | `sdk/csharp` | `NothingDns.Sdk` (NuGet) | none (BCL) |
 | [Java](java/) | `sdk/java` | `io.nothingdns:nothingdns-sdk` (Maven) | Gson |
 
-**API version covered:** NothingDNS 1.3.0 — all 73 operations in the server's
+**API version covered:** NothingDNS 1.6.0 — the management operations in the server's
 OpenAPI document (`GET /api/openapi.json` on any running node).
 
 ---

@@ -180,13 +180,7 @@ func unmarshalCluster(node *Node, cfg *ClusterConfig) error {
 	}
 
 	// Parse seed nodes
-	if seedNodesNode := node.Get("seed_nodes"); seedNodesNode != nil {
-		if seedNodesNode.Type == NodeSequence {
-			cfg.SeedNodes = seedNodesNode.getStringSlice()
-		} else if seedNodesNode.Type == NodeScalar {
-			cfg.SeedNodes = []string{seedNodesNode.Value}
-		}
-	}
+	cfg.SeedNodes = getOptionalList(node, "seed_nodes", cfg.SeedNodes)
 
 	// Raft data directory and peer list. listItems makes a mis-shaped
 	// peers section a load error (AGENTS.md: strict loading, never silent

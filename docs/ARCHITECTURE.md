@@ -27,7 +27,7 @@ NothingDNS is a production-grade DNS server written in Go with a minimal depende
 - **Single binary** — All components compiled into `cmd/nothingdns/`
 - **Single binary deployment** — CLI companion `cmd/dnsctl/` for management
 - **Hot config reload** — SIGHUP reloads zones, blocklists, RPZ rules, TLS certs without downtime
-- **Multi-stage pipeline** — 21-stage integrated handler for all DNS processing
+- **Multi-stage pipeline** — 27-stage integrated handler for all DNS processing
 
 ### Supported RFCs
 
@@ -142,7 +142,7 @@ graph TB
 cmd/
 ├── nothingdns/          # Main DNS server binary
 │   ├── main.go          # Entry point, signal handling
-│   ├── handler.go       # Integrated 21-stage handler (1255 lines)
+│   ├── handler.go       # Request handler; the 27 stages are in pipeline.go
 │   ├── cache_manager.go
 │   ├── upstream_manager.go
 │   ├── zone_manager.go
@@ -192,63 +192,46 @@ internal/
 
 ## 3. Request Processing Pipeline
 
-The core `integratedHandler.ServeDNS()` method processes all DNS queries through 21 sequential stages:
+`integratedHandler.ServeDNS()` runs every query through the 27 stages that `NewPipeline` (`cmd/nothingdns/pipeline.go`) lists. The first stage that answers ends the run; a panic in a stage is recovered and answered with SERVFAIL.
 
 ```mermaid
-flowchart LR
-    Q[Query] --> P1
-    P1[1. Panic Recovery] --> P2
-    P2[2. IDNA Validation] --> P3
-    P3[3. ACL + Recursion Policy] --> P4
-    P4[4. RPZ Client IP] --> P5
-    P5[5. Rate Limiting] --> P6
-    P6[6. DNS Cookie] --> P7
-    P7[7. Special Types] --> P8
-    P8[8. Blocklist] --> P9
-    P9[9. RPZ QNAME] --> P10
-    P10[10. Cache Lookup] --> |hit| E[Response]
-    P10 --> |miss| P11
-    P11[11. NSEC Cache] --> P12
-    P12[12. Split-Horizon] --> P13
-    P13[13. Zone Lookup] --> |found| E
-    P13 --> |miss| P14
-    P14[14. CNAME Chase] --> |found| E
-    P14 --> |recursion not allowed| R[REFUSED, EDE 18]
-    P14 --> P15
-    P15[15. Resolver] --> P16
-    P16[16. Upstream] --> P17
-    P17[17. DNSSEC] --> P18
-    P18[18. RPZ Response IP] --> P19
-    P19[19. DNS64] --> P20
-    P20[20. Cache Store] --> P21
-    P21[21. Stale Serving] --> E
+flowchart TB
+    Q[Query] --> V[setup, validation, metrics]
+    V --> A[ACL, TSIG, recursion policy]
+    A --> L[RPZ client IP, rate limit, EDNS policy, cookies]
+    L --> X[ANY, AXFR, IXFR, NOTIFY, UPDATE]
+    X --> F[blocklist, RPZ QNAME]
+    F --> Z[views, local zones, CNAME, special-use names]
+    Z --> |found| E[Response]
+    Z --> C[cache, NSEC cache]
+    C --> |hit| E
+    C --> |recursion not allowed| R[REFUSED, EDE 18]
+    C --> U[resolver or upstream]
+    U --> D[DNSSEC, RPZ response, DNS64, cache store, stale answers]
+    D --> E
 ```
 
 ### Stage Details
 
-| Stage | Component | RFC | Description |
-|-------|-----------|-----|-------------|
-| 1 | `defer recover()` | — | Recovers panics, returns SERVFAIL |
-| 2 | `idna.Validate()` | 5891 | Validates internationalized domain names |
-| 3 | `ACLChecker.IsAllowed()`, `RecursionPolicy.Allowed()` | 8914 | General ACL for every query; then marks whether the client may recurse (`allow_recursion`). Clients without recursion skip stages 10–11 and 15–16 and get REFUSED (EDE 18) for names outside local zones, with RA=0 |
-| 4 | `RPZEngine.CheckClientIP()` | — | RPZ client-IP trigger |
-| 5 | `RateLimiter.Allow()` | — | Per-IP token bucket rate limiting |
-| 6 | `CookieJar.Validate()` | 7873 | DNS Cookie anti-spoofing validation |
-| 7 | `AXFR/IXFR/NOTIFY/UPDATE` | 1996, 2136 | Special request type handlers |
-| 8 | `Blocklist.Check()` | — | Returns NXDOMAIN with EDE Filtered |
-| 9 | `RPZEngine.CheckQNAME()` | — | RPZ QNAME trigger policy |
-| 10 | `Cache.Get()` | 2308 | Positive cache hit returns immediately |
-| 11 | `NSECCache.Synthesize()` | 8198 | Synthesize NXDOMAIN from cached NSEC |
-| 12 | `SplitHorizon.Resolve()` | — | View-based zone selection by client IP |
-| 13 | `RadixTree.Match()` | — | O(log n) authoritative zone lookup |
-| 14 | `CNAMEChase.Follow()` | — | Follow CNAME chains within zones |
-| 15 | `Resolver.Resolve()` | 7816 | Iterative recursive resolution |
-| 16 | `UpstreamClient.Forward()` | — | Load-balanced upstream forwarding |
-| 17 | `Validator.Validate()` | 4035 | DNSSEC signature validation |
-| 18 | `RPZEngine.CheckResponseIP()` | — | RPZ response-IP trigger |
-| 19 | `DNS64Synthesizer.Synthesize()` | 6147 | AAAA synthesis from A record |
-| 20 | `Cache.Set()` | 2308 | Cache positive or negative response |
-| 21 | `StaleCache.Serve()` | 8767 | Serve stale entries on upstream failure |
+| Stages, in order | RFC | Description |
+|-------|-----|-------------|
+| setup, queryDirection, validation | 5891 | Request ID and tracing; drops responses, answers malformed questions with FORMERR, checks IDNA names |
+| metrics | — | Counts the query |
+| acl | 8914 | General ACL for every query |
+| tsigQuery | 8945 | Handles TSIG on ordinary queries |
+| recursionPolicy | 8914 | Marks whether the client may recurse (`allow_recursion`) |
+| rpzClient | — | RPZ client-IP policy |
+| rateLimit | — | Token bucket per client |
+| requestPolicy, cookie | 6891, 7873 | EDNS and opcode policy, DNS Cookies |
+| any, transfer | 1996, 2136, 5936, 1995 | ANY; AXFR, IXFR, NOTIFY and UPDATE |
+| blocklist, rpzQname | — | Filtering, before local zones and caches |
+| doBit | 3225 | Reads the DO bit for the cache key |
+| splitHorizon, authoritative, cname | — | Views, local zones and CNAME chains inside them. **Before** the caches, so that cached upstream data never hides a local zone |
+| specialUse | 6761, 7686 | `localhost.`, `invalid.`, `test.`, `onion.` are answered locally |
+| cache, nsecCache | 2308, 8198 | Cached answers and NXDOMAIN from cached NSEC (skipped for clients without recursion) |
+| authoritativeOnly | — | REFUSED outside local zones with `resolution.authoritative_only` |
+| recursionRefused | 8914 | REFUSED (EDE 18) outside local zones for clients without recursion |
+| resolver, upstream, noUpstream | 9156, 4035, 6147, 8767 | Iterative resolution or forwarding, then DNSSEC validation, RPZ response checks, DNS64, cache store and stale answers |
 
 ### Cache Key Design
 

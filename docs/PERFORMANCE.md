@@ -235,14 +235,11 @@ cache:
 
 ```yaml
 server:
-  workers:
-    udp: 32    # CPU cores * 4 (for UDP)
-    tcp: 16    # CPU cores * 2 (for TCP)
+  udp_workers: 32    # default 0 = CPU cores * 4
+  tcp_workers: 16    # default 0 = CPU cores * 2
 ```
 
-**Rule of thumb**:
-- UDP workers: `CPU cores * 4`
-- TCP workers: `CPU cores * 2`
+The defaults fit most machines; change them only with a measurement:
 - More workers = better concurrency but more context switching
 
 ### Upstream Tuning
@@ -433,24 +430,14 @@ rrl:
 
 ### TCP Optimization
 
-```yaml
-server:
-  tcp:
-    max_connections: 1000     # Global limit
-    max_per_ip: 10            # Per-IP limit
-    pipeline_limit: 16        # Concurrent queries per connection
-    keepalive: 30             # Seconds
-```
+`server.tcp_workers` is the only setting. The limits are fixed: 1000
+connections, 64 per client IP, 16 queries in flight per connection and an idle
+timeout of 30 seconds.
 
 ### TLS (DoT) Optimization
 
-```yaml
-server:
-  tls:
-    min_version: "1.3"        # TLS 1.3 only for performance
-    session_resumption: true   # Session tickets
-    session_cache_size: 10000
-```
+There is nothing to tune: DoT accepts TLS 1.3 only, session tickets are on, and
+the limits are fixed at 1000 connections and 100 per client IP.
 
 ### QUIC (DoQ) Optimization
 
@@ -460,9 +447,12 @@ QUIC has better latency on lossy networks:
 server:
   quic:
     enabled: true
-    max_connections: 1000
-    stream_window: 100
+    cert_file: /etc/nothingdns/tls/server.crt
+    key_file: /etc/nothingdns/tls/server.key
 ```
+
+The limits are fixed: 500 connections, 10 per client IP and 100 streams per
+connection.
 
 ## 9. Cluster Performance
 
@@ -479,23 +469,16 @@ Use **SWIM** for most workloads. Use **Raft** only when strong consistency is re
 
 ```yaml
 cluster:
-  cache_sync: true
-  sync_interval: 5    # Seconds between syncs
-  batch_size: 100     # Entries per sync
+  cache_sync: true    # default
 ```
 
-Reduce sync overhead on high-QPS clusters:
-- Increase `sync_interval` to 10-30s
-- Decrease `batch_size` to reduce memory
+Nodes tell each other which cache entries to drop. Entries themselves are not
+copied, and there is no interval or batch size to set.
 
 ### Load Balancing in Cluster
 
-```yaml
-cluster:
-  load_balancing:
-    strategy: health_weighted  # Route to healthiest node
-    min_health: 0.5            # Minimum health threshold
-```
+The cluster does not spread client queries over its nodes. Put a DNS load
+balancer or anycast in front of them, or give clients several name servers.
 
 ## 10. Identifying Bottlenecks
 
@@ -653,7 +636,6 @@ On `Intel i9-12900K, 32GB RAM, NVMe SSD`:
 - [ ] Prefetch enabled for popular domains
 - [ ] NSEC aggressive caching enabled
 - [ ] DNSSEC using ECDSA or disabled if not needed
-- [ ] TLS 1.3 only for DoT
 - [ ] Kernel parameters tuned
 - [ ] Metrics monitoring active
 - [ ] Regular benchmarks run

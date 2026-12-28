@@ -180,7 +180,12 @@ Without either setting they live in memory only and are lost on restart.
 
 ## Using the CLI
 
+The API needs a token: set `NOTHINGDNS_API_KEY` to `server.http.auth_token` or to
+the `token` that the login call under [API Examples](#api-examples) returns.
+
 ```bash
+export NOTHINGDNS_API_KEY="..."
+
 # Check server status
 dnsctl server status
 
@@ -215,7 +220,7 @@ services:
 ```
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
 ## Kubernetes with Helm
@@ -266,7 +271,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/cache/stats
 # Login
 curl -X POST http://localhost:8080/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"admin"}'
+  -d '{"username":"admin","password":"your-password"}'
 ```
 
 ## Troubleshooting
@@ -296,7 +301,7 @@ sudo nothingdns
 
 ```bash
 # Check logs
-docker-compose logs nothingdns
+docker compose logs nothingdns
 
 # The image is FROM scratch (no shell); validate a config with the binary
 docker run --rm -v "$PWD/nothingdns.yaml:/etc/nothingdns/nothingdns.yaml:ro" \
@@ -323,7 +328,7 @@ dnsctl -help
 journalctl -u nothingdns
 
 # Or in Docker
-docker-compose logs -f nothingdns
+docker compose logs -f nothingdns
 ```
 
 ## What's Next?

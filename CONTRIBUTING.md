@@ -192,14 +192,14 @@ Use [GitHub Issues](https://github.com/NothingDNS/NothingDNS/issues) for:
 - Feature requests
 - Documentation improvements
 
-For security issues, see [SECURITY.md](../SECURITY.md).
+For security issues, see [SECURITY.md](SECURITY.md).
 
 ## Resources
 
-- [Architecture](../docs/ARCHITECTURE.md) — System design
-- [API Reference](../docs/API_REFERENCE.md) — REST API documentation
-- [Configuration](../docs/CONFIG_REFERENCE.md) — Configuration options
-- [Troubleshooting](../docs/TROUBLESHOOTING.md) — Common issues
+- [Architecture](docs/ARCHITECTURE.md) — System design
+- [API Reference](docs/API_REFERENCE.md) — REST API documentation
+- [Configuration](docs/CONFIG_REFERENCE.md) — Configuration options
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — Common issues
 
 ## License
 

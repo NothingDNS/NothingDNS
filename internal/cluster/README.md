@@ -165,9 +165,6 @@ GET /api/v1/cluster/status
 
 # Node list
 GET /api/v1/cluster/nodes
-
-# Node metrics
-GET /api/v1/cluster/nodes/{node_id}/metrics
 ```
 
 ## Failure Detection

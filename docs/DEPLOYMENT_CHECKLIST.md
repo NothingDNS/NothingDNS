@@ -70,7 +70,7 @@ dnsctl -version
 docker pull ghcr.io/nothingdns/nothingdns:latest
 
 # Or use Docker Compose (see docker-compose.yml)
-docker-compose up -d
+docker compose up -d
 ```
 
 ### 3. Kubernetes Installation

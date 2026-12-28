@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The blocklist could not be turned on in `config.example.yaml`**: with `enabled: true` and `files:` or `urls:` left empty (only comments below it), the server did not start, because the empty list was read as one empty entry. The same holds for `rpz.files` and `cluster.seed_nodes`.
+
 ## [1.6.0] — 2026-12-28
 
 Fixes a loss of zones that 1.5.3 and earlier versions have, and lets configurations start again that 1.5.3 refused. Upgrading is recommended for everyone.

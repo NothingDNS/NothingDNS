@@ -28,8 +28,8 @@ Security fixes are released for the latest minor release line only.
 
 | Version | Supported          |
 |---------|-------------------|
-| 1.3.x   | :white_check_mark: |
-| < 1.3   | :x:                |
+| 1.6.x   | :white_check_mark: |
+| < 1.6   | :x:                |
 
 ## Security Design Principles
 
@@ -53,7 +53,7 @@ All cryptographic operations use Go's standard library `crypto/*` packages.
 
 ### Network Security
 
-- TLS 1.3 minimum for DoT/DoH/DoQ
+- TLS 1.3 minimum for DoT, DoQ and XoT; DoH shares the API's HTTPS listener, which also accepts TLS 1.2
 - Configurable cipher suites per RFC 7525
 - SO_REUSEPORT for multi-core scalability
 - DNS Cookie (RFC 7873) for anti-spoofing

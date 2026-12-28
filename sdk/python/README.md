@@ -8,7 +8,7 @@ GeoDNS, clustering, users and the dashboard/metrics endpoints.
 The SDK is a thin, well-typed layer over the REST API. It does **not** speak the
 DNS wire protocols; use a DNS library (for example `dnspython`) for actual lookups.
 
-- **API version covered:** NothingDNS 1.3.0 (see `GET /api/openapi.json`)
+- **API version covered:** NothingDNS 1.6.0 (see `GET /api/openapi.json`)
 - **Python:** 3.9+
 - **Runtime dependency:** `requests` only
 
@@ -33,7 +33,7 @@ DNS wire protocols; use a DNS library (for example `dnspython`) for actual looku
   - [RPZ](#rpz)
   - [DNSSEC](#dnssec)
   - [Upstreams](#upstreams)
-  - [GeoDNS](#geoip)
+  - [GeoDNS](#geodns)
   - [Cluster](#cluster)
   - [Dashboard and metrics](#dashboard-and-metrics)
 - [Method → endpoint coverage](#method--endpoint-coverage)

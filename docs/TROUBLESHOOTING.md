@@ -495,9 +495,10 @@ curl http://localhost:9153/metrics | grep nothingdns_query_duration_seconds
 
 1. **Slow upstream**:
    ```yaml
+   resolution:
+     timeout: 2s          # default 5s; a slow server is given up sooner
    upstream:
-     timeout: 10  # Increase from default 5
-     strategy: round_robin  # or weighted/geo
+     strategy: fastest    # or random, round_robin
    ```
 
 2. **Cache disabled**:
@@ -531,13 +532,16 @@ grep -i "sign\|crypto" /var/log/nothingdns/*.log
 **Solutions**:
 1. **DNSSEC on-the-fly signing is CPU intensive**:
    ```yaml
-   # Pre-sign zones instead
+   # Use ECDSA P-256 keys (algorithm 13), which sign faster than RSA
    dnssec:
      signing:
        enabled: true
-       # Use ECDSA (faster than RSA)
-       algorithm: ecdsap256sha256
+       keys:
+         - private_key: /etc/nothingdns/dnssec/Kexample.com.+013+12345.private
+           type: ksk
    ```
+   Or sign the zone file in advance with `dnsctl dnssec sign-zone`; such a zone
+   is served with its own signatures.
 
 2. **Small cache causing frequent lookups**:
    ```yaml
@@ -549,9 +553,8 @@ grep -i "sign\|crypto" /var/log/nothingdns/*.log
 3. **Too many worker threads**:
    ```yaml
    server:
-     workers:
-       udp: 16
-       tcp: 8
+     udp_workers: 16
+     tcp_workers: 8
    ```
 
 ### Memory Growing
@@ -571,11 +574,9 @@ cache:
   size: 5000    # Reduce if memory issue
   max_ttl: 3600 # Lower TTL
 
-# Enable memory monitor
-memory:
-  monitor:
-    enabled: true
-    threshold: 0.8  # Evict at 80% memory usage
+# Limit the memory: half of the cache is dropped at 80% of the limit, all of
+# it at 95%
+memory_limit_mb: 1024
 ```
 
 ---
@@ -588,10 +589,8 @@ memory:
 
 **Solutions**:
 ```bash
-# Check auth mode
-curl http://localhost:8080/api/v1/config | jq '.auth.mode'
-
-# For JWT auth, get token
+# With server.http.auth_token set, send that token. With users, log in for one.
+# A token stops working when its user logs in again.
 curl -X POST http://localhost:8080/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"yourpassword"}'

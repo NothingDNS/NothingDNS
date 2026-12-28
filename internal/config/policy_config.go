@@ -66,8 +66,8 @@ func unmarshalBlocklist(node *Node, cfg *BlocklistConfig) error {
 	}
 
 	cfg.Enabled = getBool(node, "enabled", cfg.Enabled)
-	cfg.Files = getStringSlice(node, "files", cfg.Files)
-	cfg.URLs = getStringSlice(node, "urls", cfg.URLs)
+	cfg.Files = getOptionalList(node, "files", cfg.Files)
+	cfg.URLs = getOptionalList(node, "urls", cfg.URLs)
 	cfg.BaseDir = node.GetString("base_dir")
 	cfg.CNAMEInspection = getBool(node, "cname_inspection", cfg.CNAMEInspection)
 
@@ -80,7 +80,7 @@ func unmarshalRPZ(node *Node, cfg *RPZConfig) error {
 	}
 
 	cfg.Enabled = getBool(node, "enabled", cfg.Enabled)
-	cfg.Files = getStringSlice(node, "files", cfg.Files)
+	cfg.Files = getOptionalList(node, "files", cfg.Files)
 
 	// listItems makes a mis-shaped zones section a load error (AGENTS.md:
 	// strict loading, never silent defaults). The previous manual loop

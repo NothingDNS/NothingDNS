@@ -15,7 +15,7 @@ This directory contains NothingDNS design, usage, and operations documentation.
 
 | Document | Contents |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | System architecture, 21-stage request pipeline, component diagrams |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | System architecture, 27-stage request pipeline, component diagrams |
 | [SPECIFICATION.md](SPECIFICATION.md) | Functional specification: protocols, architecture, feature scope |
 | [IMPLEMENTATION.md](IMPLEMENTATION.md) | Implementation details: package structure, init order, algorithms |
 
@@ -36,6 +36,7 @@ This directory contains NothingDNS design, usage, and operations documentation.
 |---|---|
 | [CLI_REFERENCE.md](CLI_REFERENCE.md) | dnsctl command reference (zone, record, cache, cluster, etc.) |
 | [API_REFERENCE.md](API_REFERENCE.md) | REST API endpoints and examples |
+| [API_ZONES.md](API_ZONES.md) | Zone and record API in detail |
 
 ## Performance & Testing
 
@@ -50,6 +51,7 @@ This directory contains NothingDNS design, usage, and operations documentation.
 |---|---|
 | [GLOSSARY.md](GLOSSARY.md) | 400+ DNS terms, RFC index (60+ references), quick reference tables |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | Go module dependencies and minimal-dependency philosophy |
+| [ADR-001-react-router-security.md](ADR-001-react-router-security.md) | Decision record: React Router security advisories |
 
 ## Community & Project
 

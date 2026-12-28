@@ -18,9 +18,9 @@ NothingDNS is a self-contained DNS server written in Go. It includes authoritati
 
 - **DNS serving**: UDP/TCP DNS, authoritative zones (with an answer cache), forwarding, iterative resolution, DNS64, SVCB/HTTPS, IDNA, QNAME minimization, and RFC 6761 special-use names.
 - **Security and policy**: DNSSEC validation/signing, DNS Cookies, DoH, DoT, DoQ, ODoH, DSO, ACLs, a recursion allow list (authoritative answers for everyone, recursion only for trusted networks), RRL, RPZ, and blocklists from hosts-style, URL, or plain domain-per-line sources.
-- **Operations**: hot reload (SIGHUP or `POST /api/v1/config/reload`; see the matrix in [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md)), Prometheus metrics, structured audit logs, memory protection, systemd/Docker/Kubernetes deployment assets, and backup/health-check scripts.
+- **Operations**: hot reload (SIGHUP or `POST /api/v1/config/reload`; see the matrix in [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md)), Prometheus metrics (with an alert for zone changes that could not be saved to disk), structured audit logs, memory protection, systemd/Docker/Kubernetes deployment assets, and backup/health-check scripts.
 - **Management**: REST API with OpenAPI/Swagger, `dnsctl`, and an embedded React 19 dashboard with WebSocket query streaming, zone management, user and password management, and ACL editing.
-- **Zone transfer and updates**: AXFR/IXFR, NOTIFY, TSIG-signed Dynamic DNS (RFC 2136), XoT (RFC 9103), slave zones that survive restarts, and SOA editing from the dashboard and API.
+- **Zone transfer and updates**: AXFR/IXFR, NOTIFY, TSIG-signed Dynamic DNS (RFC 2136), XoT (RFC 9103), slave zones that survive restarts, optional renewal of the DNSSEC signatures that secondaries hold (`dnssec.signing.renew_serial`), and SOA editing from the dashboard and API.
 - **Persistence and HA**: built-in KV/WAL storage, split-horizon views, GeoIP responses, and gossip/Raft clustering.
 - **Client SDKs**: management API clients for Go, Python, TypeScript, Java, and C# under [`sdk/`](sdk/README.md).
 
@@ -47,7 +47,6 @@ Then try it (use a port such as 5354 if you cannot bind port 53):
 
 ```bash
 dig @127.0.0.1 example.com A
-dnsctl zone list                      # talks to the API on http://localhost:8080
 ```
 
 On a fresh install, create the dashboard admin from the local machine (the bootstrap endpoint only accepts localhost; the password is read from stdin):
@@ -55,6 +54,20 @@ On a fresh install, create the dashboard admin from the local machine (the boots
 ```bash
 dnsctl server bootstrap --username admin
 ```
+
+Set `storage.data_dir` first if the account should survive a restart; without it (and without `server.http.users_file`), users are kept in memory only.
+
+`dnsctl` talks to the API on `http://localhost:8080` and needs a token: `server.http.auth_token` from the configuration, or the session token of a user:
+
+```bash
+read -rsp 'Password: ' PW; echo
+export NOTHINGDNS_API_KEY=$(printf '{"username":"admin","password":"%s"}' "$PW" |
+  curl -s http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' -d @- |
+  sed -E 's/.*"token":"([^"]*)".*/\1/')
+dnsctl zone list
+```
+
+A new login ends the user's earlier sessions, the dashboard's included; use a separate user for scripts.
 
 Install scripts are available for packaged/binary-style setups:
 
@@ -86,7 +99,7 @@ Every listener is optional and configured in [config.example.yaml](config.exampl
 | DNS over WebSocket (DoWS) | `/dns-ws` on the API listener | `server.http.dows_enabled` |
 | DNS Stateful Operations (DSO, RFC 8490) | keepalive sessions on TCP / DoT | `server.tls` |
 | REST API, dashboard, WebSocket stream | `8080` | `server.http` |
-| Prometheus metrics | `9153` (loopback unless configured) | `metrics` |
+| Prometheus metrics | `9153` (off by default; without `metrics.auth_token` it must be bound to loopback) | `metrics` |
 | Cluster gossip / Raft RPC | `7946` | `cluster` |
 
 ## How a query is answered
@@ -114,7 +127,7 @@ dnsctl zone add example.com
 dnsctl record add example.com www A 192.0.2.10
 dnsctl cache stats
 dnsctl dig @127.0.0.1 www.example.com A
-dnsctl dnssec                         # DNSSEC key and signing operations
+dnsctl dnssec status                  # also: keys, generate-key, sign-zone, ...
 ```
 
 Global flags (`-server`, `-api-key`) and the `NOTHINGDNS_SERVER` / `NOTHINGDNS_API_KEY` variables are described in [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md).
@@ -133,7 +146,7 @@ Nodes find each other with SWIM-style gossip (AES-256-GCM encrypted) and can rep
 
 - **Small dependency surface.** The DNS protocol, YAML parser, storage engine, clustering, DNSSEC, HPKE/ODoH and the rest are written on the Go standard library. Direct dependencies are limited to `quic-go` (DoQ), `golang.org/x/sys` and the OpenTelemetry SDK; see [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 - **Static, single binary.** Built with `CGO_ENABLED=0`; the container image is built `FROM scratch`.
-- **Strict configuration.** Unknown ACL types, bad booleans, tab indentation and unservable zone records are load errors rather than silent defaults.
+- **Strict configuration.** Unknown ACL types, bad booleans, tab indentation and unservable zone records are load errors rather than silent defaults. Settings that an earlier release accepted keep working and log a warning instead; read the log after an upgrade.
 - **Bounded DNSSEC work.** Validator limits are fixed constants to resist KeyTrap-style attacks (CVE-2023-50387, CVE-2023-50868).
 - **Runtime state lives beside the config.** Users, ACL changes and no-restart tunables made through the API or dashboard are persisted under `storage.data_dir` and win over the YAML; see [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md).
 

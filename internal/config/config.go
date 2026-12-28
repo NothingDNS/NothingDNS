@@ -795,6 +795,17 @@ func getStringSlice(node *Node, key string, defaultValue []string) []string {
 	return defaultValue
 }
 
+// getOptionalList is getStringSlice for a list that may be left empty: a key
+// with nothing under it, or only comments, has no entries. getStringSlice reads
+// it as one empty entry, which is then refused. Do not use it where an absent
+// key means "everyone", such as allow_recursion.
+func getOptionalList(node *Node, key string, defaultValue []string) []string {
+	if child := node.Get(key); child != nil && child.Type == NodeScalar && strings.TrimSpace(child.Value) == "" {
+		return nil
+	}
+	return getStringSlice(node, key, defaultValue)
+}
+
 func getBool(node *Node, key string, defaultValue bool) bool {
 	if child := node.Get(key); child != nil && child.Type == NodeScalar {
 		switch strings.ToLower(child.Value) {

@@ -9,7 +9,7 @@ The SDK is a thin, well-typed layer over the REST API. It does **not** speak the
 DNS wire protocols; use a DNS library (for example `dns-packet`) for actual
 lookups.
 
-- **API version covered:** NothingDNS 1.3.0 (see `GET /api/openapi.json`)
+- **API version covered:** NothingDNS 1.6.0 (see `GET /api/openapi.json`)
 - **Runtime:** Node.js 18+, Deno, Bun, Cloudflare Workers, browsers
 - **Dependencies:** none — uses the platform `fetch`
 
@@ -34,7 +34,7 @@ lookups.
   - [RPZ](#rpz)
   - [DNSSEC](#dnssec)
   - [Upstreams](#upstreams)
-  - [GeoDNS](#geoip)
+  - [GeoDNS](#geodns)
   - [Cluster](#cluster)
   - [Dashboard and metrics](#dashboard-and-metrics)
 - [Method → endpoint coverage](#method--endpoint-coverage)

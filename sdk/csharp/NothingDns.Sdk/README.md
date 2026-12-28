@@ -135,7 +135,7 @@ Console.WriteLine(await client.Zones.ExportAsync("example.com", cancellationToke
 ```
 
 A complete, runnable version of this is in
-[`Examples/QuickStart.cs`](NothingDns.Sdk/Examples/QuickStart.cs).
+[`Examples/QuickStart.cs`](Examples/QuickStart.cs).
 
 ---
 
