@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **One silent upstream server could stop nearly all forwarded answers for 10 seconds**, although others were configured: queries waited 10 seconds for it, longer than clients do, and under load (1,500 queries per second in our test) they occupied every worker, so that some queries for local zones went unanswered too. Now another healthy server is asked as well after 1 second (a fifth of `resolution.timeout`, at least 200 ms), the first good answer is used, and new queries avoid a server while it is late. A server that takes longer than a second therefore causes some queries to be sent to two servers.
+- **With two upstream servers of which one had failed, every query met the failed one** instead of every second, until it was marked unhealthy.
 - **A zone was served unsigned if its signing key has the key tag 0**, a valid tag that about one key in 65,536 has. The log said `DNSSEC key tag must not be zero`. Keys made with `dnsctl` were rarely affected, because it does not generate such keys.
 
 ## [1.6.1] — 2026-12-28

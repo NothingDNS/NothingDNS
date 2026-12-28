@@ -500,10 +500,11 @@ curl http://localhost:9153/metrics | grep nothingdns_query_duration_seconds
    upstream:
      strategy: fastest    # or random, round_robin
    ```
-   A server that does not answer at all is asked over UDP and then over TCP
-   before another one is tried. Until it has failed three times in a row, its
-   queries therefore wait twice `resolution.timeout`: 10 seconds by default,
-   which is longer than most clients wait.
+   If a server has not answered after a fifth of `resolution.timeout` (1 second
+   by default), another healthy one is asked as well. List at least two servers:
+   with a single one, or a single anycast backend, a query waits for the UDP and
+   the TCP attempt, 10 seconds by default. After three failures in a row a
+   server is skipped until a health check succeeds.
 
 2. **Cache disabled**:
    ```yaml

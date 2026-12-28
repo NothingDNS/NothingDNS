@@ -352,7 +352,7 @@ func (lb *LoadBalancer) Query(msg *protocol.Message) (*protocol.Message, error) 
 	atomic.AddUint64(&lb.queriesTotal, 1)
 
 	// Select target based on strategy
-	target, err := lb.selectTarget()
+	target, err := lb.selectPromptTarget()
 	if err != nil {
 		atomic.AddUint64(&lb.queriesFailed, 1)
 		return nil, err
@@ -525,6 +525,11 @@ func (lb *LoadBalancer) selectStandaloneTargetExcluding(exclude ...string) (*Tar
 		if len(remaining) == 0 {
 			return nil, fmt.Errorf("no upstream servers available besides %s", strings.Join(exclude, ", "))
 		}
+		if len(remaining) == 1 {
+			// Not through the selectors: they would advance the rotation, and
+			// of two servers the next query would get the failed one again.
+			return &Target{Type: "standalone", Address: remaining[0].Address, Server: remaining[0]}, nil
+		}
 		view = &LoadBalancer{servers: remaining}
 	}
 
@@ -663,32 +668,91 @@ func firstServer(servers []*Server, start int) *Server {
 // Counting failures here as well double-counted every one of them, because each
 // error below propagates straight back into Query.
 func (lb *LoadBalancer) queryWithFailover(target *Target, msg *protocol.Message) (*protocol.Message, error) {
-	resp, err := lb.queryTarget(target, msg)
-	if err == nil {
-		return resp, nil
+	return queryWithHedge(msg, hedgeDelay(lb.queryTimeout()),
+		func(m *protocol.Message) (*protocol.Message, error) { return lb.queryTarget(target, m) },
+		func(m *protocol.Message, firstErr error) (*protocol.Message, error, bool) {
+			return lb.queryAnother(target, m, firstErr)
+		})
+}
+
+// queryAnother asks a target other than first, passing over those whose
+// circuit breaker is open: another one may still answer (F921). There is no
+// blocking sleep here: the breaker keeps a failing server from being hammered.
+// asked is false if there was no target to ask.
+//
+// Without firstErr, first is only late. Then just its healthy equals are
+// asked: the standalone servers are the fallback of the anycast groups and may
+// be public servers behind internal ones.
+func (lb *LoadBalancer) queryAnother(first *Target, msg *protocol.Message, firstErr error) (resp *protocol.Message, err error, asked bool) {
+	if firstErr != nil {
+		atomic.AddUint64(&lb.failoverCount, 1)
 	}
-
-	// Try failover to another target
-	atomic.AddUint64(&lb.failoverCount, 1)
-
-	// Ask a different target, passing over those whose circuit breaker is
-	// open: another one may still answer (F921). There is no blocking sleep
-	// here: the breaker keeps a failing server from being hammered.
-	tried := []string{target.Address}
+	tried := []string{first.Address}
 	for {
-		failoverTarget, selectErr := lb.selectTargetExcluding(tried...)
-		if selectErr != nil || slices.Contains(tried, failoverTarget.Address) {
-			return nil, fmt.Errorf("query failed and no failover available: %w", err)
+		target, selectErr := lb.selectPromptTarget(tried...)
+		if selectErr != nil || slices.Contains(tried, target.Address) ||
+			firstErr == nil && (target.Type != first.Type || !target.isHealthy()) {
+			if firstErr == nil {
+				return nil, nil, false
+			}
+			return nil, fmt.Errorf("query failed and no failover available: %w", firstErr), true
 		}
-		resp, retryErr := lb.queryTarget(failoverTarget, msg)
-		if retryErr == nil {
-			return resp, nil
+		resp, err := lb.queryTarget(target, msg)
+		if errors.Is(err, errCircuitOpen) {
+			tried = append(tried, target.Address)
+			continue
 		}
-		if !errors.Is(retryErr, errCircuitOpen) {
-			return nil, fmt.Errorf("query failed on primary and failover: %w", retryErr)
+		if firstErr == nil {
+			atomic.AddUint64(&lb.failoverCount, 1)
 		}
-		tried = append(tried, failoverTarget.Address)
+		if err != nil {
+			return nil, fmt.Errorf("query failed on primary and failover: %w", err), true
+		}
+		return resp, nil, true
 	}
+}
+
+// selectPromptTarget is selectTargetExcluding, but passes over targets that
+// are late while an equal, healthy one is not.
+func (lb *LoadBalancer) selectPromptTarget(exclude ...string) (*Target, error) {
+	target, err := lb.selectTargetExcluding(exclude...)
+	if err != nil || !target.isLate() {
+		return target, err
+	}
+	skip := slices.Clone(exclude)
+	for other := target; other.isLate(); {
+		skip = append(skip, other.Address)
+		other, err = lb.selectTargetExcluding(skip...)
+		if err != nil || slices.Contains(skip, other.Address) || other.Type != target.Type || !other.isHealthy() {
+			return target, nil
+		}
+		if !other.isLate() {
+			return other, nil
+		}
+	}
+	return target, nil
+}
+
+func (t *Target) late() *lateCount {
+	switch {
+	case t.Backend != nil:
+		return &t.Backend.late
+	case t.Server != nil:
+		return &t.Server.late
+	}
+	return nil
+}
+
+func (t *Target) isLate() bool {
+	l := t.late()
+	return l != nil && l.isLate()
+}
+
+func (t *Target) isHealthy() bool {
+	if t.Backend != nil {
+		return t.Backend.IsHealthy()
+	}
+	return t.Server != nil && t.Server.IsHealthy()
 }
 
 // errCircuitOpen reports that a target was not asked because its circuit
@@ -704,6 +768,9 @@ func (lb *LoadBalancer) queryTarget(target *Target, msg *protocol.Message) (*pro
 		return nil, fmt.Errorf("%w for %s", errCircuitOpen, target.Address)
 	}
 	lb.observeQuery(target.Address)
+	if late := target.late(); late != nil {
+		defer late.watch(hedgeDelay(lb.queryTimeout()))()
+	}
 
 	// Try UDP first
 	resp, err := lb.queryUDP(target.Address, msg)

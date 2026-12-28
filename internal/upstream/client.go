@@ -29,6 +29,7 @@ type Server struct {
 	lastFailure time.Time
 	failCount   int
 	latency     time.Duration
+	late        lateCount
 }
 
 // IsHealthy returns true if the server is considered healthy.
@@ -279,23 +280,29 @@ func (c *Client) Query(msg *protocol.Message) (*protocol.Message, error) {
 	atomic.AddUint64(&c.queriesTotal, 1)
 
 	// Select a healthy server
-	server := c.selectServer()
+	server := c.selectPromptServer()
 	if server == nil {
 		atomic.AddUint64(&c.queriesFailed, 1)
 		return nil, fmt.Errorf("no healthy upstream servers available")
 	}
 
-	resp, err := c.exchange(server, msg)
-	if err != nil {
-		// A server that just failed stays "healthy" until its third
-		// consecutive failure, so ask another healthy one before giving
-		// up (F920). Known-unhealthy servers are not tried: the query would
-		// only wait out their timeouts too.
-		if alt := c.selectHealthyServerExcluding(server.Address); alt != nil {
-			util.Warnf("upstream query failed for %s: %v, failing over to %s", server.Address, err, alt.Address)
-			resp, err = c.exchange(alt, msg)
-		}
-	}
+	// A server that just failed stays "healthy" until its third consecutive
+	// failure, so ask another healthy one before giving up (F920), also when
+	// it is only late (F1027). Known-unhealthy servers are not tried: the
+	// query would only wait out their timeouts too.
+	resp, err := queryWithHedge(msg, hedgeDelay(c.timeout),
+		func(m *protocol.Message) (*protocol.Message, error) { return c.exchange(server, m) },
+		func(m *protocol.Message, firstErr error) (*protocol.Message, error, bool) {
+			alt := c.selectHealthyServerExcluding(server.Address)
+			if alt == nil {
+				return nil, nil, false
+			}
+			if firstErr != nil {
+				util.Warnf("upstream query failed for %s: %v, failing over to %s", server.Address, firstErr, alt.Address)
+			}
+			resp, err := c.exchange(alt, m)
+			return resp, err, true
+		})
 
 	if err != nil {
 		// queryTCPBuf already recorded the failure (F92); marking it here
@@ -313,6 +320,7 @@ func (c *Client) Query(msg *protocol.Message) (*protocol.Message, error) {
 // truncated or the UDP exchange failed.
 func (c *Client) exchange(server *Server, msg *protocol.Message) (*protocol.Message, error) {
 	c.observeQuery(server.Address)
+	defer server.late.watch(hedgeDelay(c.timeout))()
 	resp, err := c.queryUDP(server, msg)
 	if err == nil {
 		return resp, nil
@@ -363,6 +371,19 @@ func drainQueryResult[T any](done <-chan T, resp func(T) *protocol.Message) {
 	}
 }
 
+// selectPromptServer is selectServer, but passes over servers that are late
+// while another healthy one is not.
+func (c *Client) selectPromptServer() *Server {
+	server := c.selectServer()
+	if server == nil || !server.late.isLate() {
+		return server
+	}
+	if other := c.selectHealthyServerExcluding(server.Address); other != nil && !other.late.isLate() {
+		return other
+	}
+	return server
+}
+
 // selectServer selects an upstream server based on the strategy.
 func (c *Client) selectServer() *Server {
 	switch c.strategy {
@@ -376,19 +397,31 @@ func (c *Client) selectServer() *Server {
 }
 
 // selectHealthyServerExcluding applies the strategy to the healthy servers
-// other than the one at address exclude, or returns nil if there is none.
+// other than the one at address exclude, or returns nil if there is none. Late
+// ones are used only if there is no other.
 func (c *Client) selectHealthyServerExcluding(exclude string) *Server {
 	c.mu.RLock()
-	var remaining []*Server
+	var remaining, prompt []*Server
 	for _, s := range c.servers {
 		if s != nil && s.Address != exclude && s.IsHealthy() {
 			remaining = append(remaining, s)
+			if !s.late.isLate() {
+				prompt = append(prompt, s)
+			}
 		}
 	}
 	c.mu.RUnlock()
+	if len(prompt) > 0 {
+		remaining = prompt
+	}
 
-	if len(remaining) == 0 {
+	switch len(remaining) {
+	case 0:
 		return nil
+	case 1:
+		// Not through the selectors: they would advance the rotation, and of
+		// two servers the next query would get the failed one again.
+		return remaining[0]
 	}
 	// The selectors read only servers and strategy.
 	return (&Client{servers: remaining, strategy: c.strategy}).selectServer()

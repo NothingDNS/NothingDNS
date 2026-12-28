@@ -57,6 +57,7 @@ type AnycastBackend struct {
 	latency      time.Duration
 	failCount    int
 	successCount int
+	late         lateCount
 }
 
 // IsHealthy returns true if the backend is healthy.
