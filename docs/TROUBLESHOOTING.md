@@ -500,6 +500,10 @@ curl http://localhost:9153/metrics | grep nothingdns_query_duration_seconds
    upstream:
      strategy: fastest    # or random, round_robin
    ```
+   A server that does not answer at all is asked over UDP and then over TCP
+   before another one is tried. Until it has failed three times in a row, its
+   queries therefore wait twice `resolution.timeout`: 10 seconds by default,
+   which is longer than most clients wait.
 
 2. **Cache disabled**:
    ```yaml

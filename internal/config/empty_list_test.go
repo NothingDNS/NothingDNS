@@ -13,6 +13,8 @@ func TestCommentedOutListIsEmpty(t *testing.T) {
 		{"blocklist.files", "blocklist:\n  enabled: true\n  files:\n    # - x\n", func(c *Config) []string { return c.Blocklist.Files }},
 		{"blocklist.urls", "blocklist:\n  enabled: true\n  urls:\n    # - x\n", func(c *Config) []string { return c.Blocklist.URLs }},
 		{"rpz.files", "rpz:\n  enabled: true\n  files:\n    # - x\n", func(c *Config) []string { return c.RPZ.Files }},
+		{"transfer.allow_list", "transfer:\n  allow_list:\n    # - x\n", func(c *Config) []string { return c.Transfer.AllowList }},
+		{"transfer.also_notify", "transfer:\n  also_notify:\n    # - x\n", func(c *Config) []string { return c.Transfer.AlsoNotify }},
 		{"cluster.seed_nodes", "cluster:\n  enabled: true\n  seed_nodes:\n    # - x\n", func(c *Config) []string { return c.Cluster.SeedNodes }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

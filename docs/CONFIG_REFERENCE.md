@@ -162,7 +162,7 @@ Upstream DNS sunucu havuzu (recursive değilken kullanılır).
 | `servers` | []string | `[8.8.8.8:53, 8.8.4.4:53]` | evet (API ile ekleme/çıkarma da canlıdır ve `runtime_overrides.json`'a yazılır) | Upstream listesi (port dahil). `anycast_groups` ile birlikte tanımlıysa anycast backend'ler önce denenir; hiçbir anycast backend sağlıklı değilse (veya denenen backend başarısız olursa) bu sunucular yedek olarak kullanılır |
 | `strategy` | string | `random` | evet | `random`, `round_robin`, `fastest` |
 | `health_check` | duration | `30s` | evet | Sağlık kontrolü periyodu |
-| `failover_timeout` | duration | "" | — (kullanımdan kaldırıldı, etkisiz) | Failover, sunucuya giden sorgu başarısız olur olmaz başlar; her denemeyi `resolution.timeout` sınırlar. Ayarlıysa başlangıçta ve reload'da uyarı yazılır |
+| `failover_timeout` | duration | "" | — (kullanımdan kaldırıldı, etkisiz) | Failover, sunucuya giden sorgu başarısız olur olmaz başlar; her denemeyi `resolution.timeout` sınırlar. Hiç yanıt vermeyen bir sunucu önce UDP, sonra TCP ile denenir; bu yüzden ilk üç başarısızlığa kadar ona düşen sorgular `resolution.timeout`un iki katı bekler (varsayılanla 10 sn), sonra sunucu sağlıksız sayılıp atlanır. Ayarlıysa başlangıçta ve reload'da uyarı yazılır |
 | `anycast_groups[].anycast_ip` | string | — | evet | Grubun anycast IP'si (zorunlu) |
 | `anycast_groups[].health_check` | duration | `upstream.health_check` | evet | Bu grubun backend'leri için sağlık kontrolü periyodu |
 | `anycast_groups[].backends[]` | list | — | evet | Backend'ler: `physical_ip` (zorunlu), `port` (`53`), `region`, `zone`, `weight` (`100`) |
@@ -360,10 +360,15 @@ acl:
     #   - MX           #    HER tip için eşleşsin istiyorsanız BU ALANI YAZMAYIN.
     #                  #    "ANY" tüm tipler demek DEĞİLDİR — QTYPE 255'tir; öyle
     #                  #    bir kural yalnızca literal ANY sorgularıyla eşleşir.
+  - name: "everyone-else"   # bu kural olmadan geri kalan herkes REFUSED alır
+    action: allow
+    networks:
+      - 0.0.0.0/0
+      - "::/0"
 ```
 
 - `action` küçük harfle yazılmalıdır: `allow`, `deny` veya `redirect` (`Deny` hata verir). `redirect` için `redirect:` alanında bir alan adı zorunludur (yanıt bu ada CNAME'dir).
-- `networks`: CIDR veya tek IP; liste ya da tek değer. Alan hiç yazılmazsa kural **her istemciyle** eşleşir; yazılıp boş bırakılması yükleme hatasıdır (`types` için de aynı).
+- `networks`: CIDR veya tek IP; liste ya da tek değer. Alan hiç yazılmazsa kural **her istemciyle** eşleşir; yazılıp boş bırakılırsa da öyle, ama uyarıyla (aşağıya bakın; `types` için de aynı).
 - `types` (büyük/küçük harf duyarsız) yalnızca şu adları kabul eder; diğerleri (`TYPE123` gibi sayısal biçim, `DLV`, `TKEY` …) yüklemeyi başarısız kılar:
 
   | Grup | Tipler |

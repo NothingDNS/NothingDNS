@@ -58,6 +58,13 @@ server:
     doh_enabled: false
     doh_path: /dns-query
 
+  # DNS over TLS (DoT, RFC 7858)
+  # tls:
+  #   enabled: true
+  #   cert_file: /etc/nothingdns/tls/server.crt
+  #   key_file: /etc/nothingdns/tls/server.key
+  #   bind: ":853"
+
   # Zone transfer over TLS (XoT, RFC 9103) — not DoT (DoT is server.tls).
   # XoT always uses TLS 1.3 only with ALPN "dot"; min_tls_version below 13
   # has no effect. bind must differ from server.tls.bind when DoT is enabled
@@ -74,9 +81,12 @@ server:
   #   allowed_networks:
   #     - "10.0.0.0/8"
 
-  # DNS over QUIC (DoQ)
+  # DNS over QUIC (DoQ, RFC 9250). Without cert_file and key_file it uses
+  # those of server.tls.
   # quic:
   #   enabled: true
+  #   cert_file: /etc/nothingdns/tls/server.crt
+  #   key_file: /etc/nothingdns/tls/server.key
   #   bind: ":853"
 
   # PID file path
@@ -228,11 +238,8 @@ upstream:
   #         zone: a
   #         weight: 100
 
-  # HTTP/3 (DoQ) upstream (optional)
-  # quic:
-  #   enabled: true
-  #   servers:
-  #     - 1.1.1.1:853
+  # Queries to upstream servers are sent unencrypted, over UDP and TCP. DoT,
+  # DoH and DoQ upstreams are not supported.
 
 # =============================================================================
 # CACHE CONFIGURATION
@@ -349,11 +356,16 @@ allow_recursion:
 # `types` narrows a rule to specific QTYPEs. OMIT IT to match every query
 # type. Listing "ANY" does NOT mean "all types": it is QTYPE 255, so such a
 # rule matches only literal ANY queries.
-acl: []
+acl:
   # - name: deny-test-net
   #   action: deny
   #   networks:
   #     - 192.0.2.0/24
+  # - name: allow-the-rest      # without this rule everyone else is refused
+  #   action: allow
+  #   networks:
+  #     - 0.0.0.0/0
+  #     - ::/0
 
 # Response Rate Limiting (RRL) for amplification prevention
 rrl:
@@ -447,14 +459,13 @@ geodns:
 # Serving local zones to secondary servers is deny-by-default. Add only
 # trusted secondary CIDRs here before testing AXFR/IXFR.
 transfer:
-  allow_list: []
+  allow_list:
+    # - 192.0.2.2/32
+    # - 2001:db8::2/128
   require_tsig: false
   # IXFR journal directory. Defaults to storage.data_dir/ixfr-journals
   # when unset. Override to store journals on a separate volume.
   # journal_dir: /var/lib/nothingdns/ixfr-journals
-  # allow_list:
-  #   - 192.0.2.0/24
-  #   - 2001:db8::/32
   # TSIG keys (RFC 8945). Once any key is configured every AXFR/IXFR must be
   # signed with one of them. A key's allow_update lists the zones (exact zone
   # origins) it may change with RFC 2136 Dynamic DNS UPDATE; without it the key
@@ -612,14 +623,13 @@ logging:
 # max_retries: a never-loaded zone stops retrying; a loaded zone defers to
 # REFRESH. A zone past EXPIRE is not served until a refresh succeeds. NOTIFY
 # for a slave zone is accepted only from its masters.
-slave_zones: []
-# Example:
-# - zone_name: example.com.
-#   transfer_type: ixfr
-#   masters:
-#     - 192.0.2.1:53
-#   tsig_key_name: transfer-key
-#   tsig_secret: "REPLACE_WITH_RANDOM_TSIG_SECRET"
-#   timeout: 30s
-#   retry_interval: 5m
-#   max_retries: 3
+slave_zones:
+  # - zone_name: example.com.
+  #   transfer_type: ixfr
+  #   masters:
+  #     - 192.0.2.1:53
+  #   tsig_key_name: transfer-key
+  #   tsig_secret: "REPLACE_WITH_RANDOM_TSIG_SECRET"
+  #   timeout: 30s
+  #   retry_interval: 5m
+  #   max_retries: 3

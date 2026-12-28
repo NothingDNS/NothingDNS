@@ -499,10 +499,10 @@ func unmarshalToConfig(node *Node, cfg *Config) error {
 
 	// Transfer serving config
 	if transferNode := node.Get("transfer"); transferNode != nil {
-		cfg.Transfer.AllowList = getStringSlice(transferNode, "allow_list", cfg.Transfer.AllowList)
+		cfg.Transfer.AllowList = getOptionalList(transferNode, "allow_list", cfg.Transfer.AllowList)
 		cfg.Transfer.RequireTSIG = getBool(transferNode, "require_tsig", cfg.Transfer.RequireTSIG)
 		cfg.Transfer.JournalDir = transferNode.GetString("journal_dir")
-		cfg.Transfer.AlsoNotify = getStringSlice(transferNode, "also_notify", cfg.Transfer.AlsoNotify)
+		cfg.Transfer.AlsoNotify = getOptionalList(transferNode, "also_notify", cfg.Transfer.AlsoNotify)
 		cfg.Transfer.NotifyKey = transferNode.GetString("notify_key")
 		keyItems, err := listItems(transferNode, "tsig_keys", reflect.TypeOf(TransferTSIGKeyConfig{}))
 		if err != nil {
@@ -798,7 +798,8 @@ func getStringSlice(node *Node, key string, defaultValue []string) []string {
 // getOptionalList is getStringSlice for a list that may be left empty: a key
 // with nothing under it, or only comments, has no entries. getStringSlice reads
 // it as one empty entry, which is then refused. Do not use it where an absent
-// key means "everyone", such as allow_recursion.
+// key means "everyone", such as allow_recursion; an empty transfer.allow_list
+// allows nobody.
 func getOptionalList(node *Node, key string, defaultValue []string) []string {
 	if child := node.Get(key); child != nil && child.Type == NodeScalar && strings.TrimSpace(child.Value) == "" {
 		return nil

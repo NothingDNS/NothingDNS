@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The blocklist could not be turned on in `config.example.yaml`**: with `enabled: true` and `files:` or `urls:` left empty (only comments below it), the server did not start, because the empty list was read as one empty entry. The same holds for `rpz.files` and `cluster.seed_nodes`.
+- **The blocklist could not be turned on in `config.example.yaml`**: with `enabled: true` and `files:` or `urls:` left empty (only comments below it), the server did not start, because the empty list was read as one empty entry. The same holds for `rpz.files`, `cluster.seed_nodes`, `transfer.allow_list` (empty: nobody may transfer) and `transfer.also_notify`.
+- **Examples in `config.example.yaml` that did not work when their `#` were removed**: `acl`, `transfer.allow_list` and `slave_zones` ended in a parse error, and `server.quic` lacked its certificate. **`upstream.quic` was shown although it does not exist**: it was ignored with a warning, and queries to upstream servers went out unencrypted. DoT (`server.tls`) now has an example. The `acl` example refused every client: it had a `deny` rule only, and clients that match no rule are refused. It now ends with an `allow` rule.
 
 ## [1.6.0] — 2026-12-28
 
