@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-12-28
+
+Fixes a loss of zones that 1.5.3 and earlier versions have, and lets configurations start again that 1.5.3 refused. Upgrading is recommended for everyone.
+
+If `nothingdns_zones_unsaved` is above 0, repair the disk before you restart the server: a restart loses the changes that are not saved yet.
+
 ### Added
 
 - **Metric `nothingdns_zones_unsaved`**: zones with a change that could not be written to disk and that a restart would lose. The Helm chart has an alert on it (`NothingDNSZonesUnsaved`).
