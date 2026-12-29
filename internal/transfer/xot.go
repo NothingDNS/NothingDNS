@@ -1105,10 +1105,6 @@ func (s *XoTServer) sendTransferStream(conn net.Conn, records []*protocol.Resour
 	const maxRecordsPerMessage = 50
 	const maxMessageSize = 65535
 
-	if err := conn.SetWriteDeadline(time.Now().Add(60 * time.Second)); err != nil {
-		return err
-	}
-
 	for i := 0; i < len(records); {
 		end := i
 		size := protocol.HeaderLen
@@ -1145,6 +1141,11 @@ func (s *XoTServer) sendTransferStream(conn net.Conn, records []*protocol.Resour
 			return err
 		}
 
+		// For each message: one deadline for the whole transfer cut off a zone
+		// that took a slow secondary longer than that (F1042).
+		if err := conn.SetWriteDeadline(time.Now().Add(60 * time.Second)); err != nil {
+			return err
+		}
 		if err := writeXoTFrame(conn, buf[:2+n], n); err != nil {
 			return err
 		}

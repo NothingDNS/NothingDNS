@@ -895,14 +895,14 @@ func (s *Server) Start() error {
 	if runtimeSnapshot.tracer != nil {
 		handler = otel.Middleware(runtimeSnapshot.tracer)(handler)
 	}
-	handler = s.rateLimitMiddleware(s.loggingMiddleware(securityHeadersMiddleware(s.corsMiddleware(s.authMiddleware(handler)))))
+	handler = writeDeadlineMiddleware(s.rateLimitMiddleware(s.loggingMiddleware(securityHeadersMiddleware(s.corsMiddleware(s.authMiddleware(handler))))))
 
 	s.httpServer = &http.Server{
 		Addr:              s.config.Bind,
 		Handler:           handler,
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		WriteTimeout:      httpWriteTimeout, // see writeDeadlineMiddleware
 		IdleTimeout:       120 * time.Second,
 	}
 

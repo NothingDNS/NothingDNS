@@ -355,8 +355,14 @@ func (a xotTransferSigner) SignTransfer(origin string, records []*protocol.Resou
 // not be TSIG-signed; the handler then answers SERVFAIL.
 var errTransferSign = errors.New("signing transfer response")
 
-// writeTransferStream writes records as an AXFR/IXFR response, one record per
-// message. When tsigKey is set (the request was TSIG-verified with it), every
+// transferMessageSize is the size up to which records are packed into one
+// message of a zone transfer. Names are compressed against the first 16 KiB of
+// a message only, so larger ones save little.
+const transferMessageSize = 16 << 10
+
+// writeTransferStream writes records as an AXFR/IXFR response, as many per
+// message as fit transferMessageSize (RFC 5936 §2.2; one per message made a
+// large zone slow to send, F1046). When tsigKey is set (the request was TSIG-verified with it), every
 // message is signed as one RFC 8945 §5.3.1 chain bound to the request MAC
 // (F312, F313). Each message is first given the header and EDNS rewrites the
 // pipeline's response writers apply, so the bytes on the wire are the bytes
@@ -370,15 +376,21 @@ func writeTransferStream(w server.ResponseWriter, r *protocol.Message, records [
 		}
 		signer = transfer.NewTSIGStreamSigner(tsigKey, requestMAC, 300)
 	}
-	for i, rr := range records {
+	for i := 0; len(records) > 0; i++ {
+		n, size := 0, 0
+		for n < len(records) && (n == 0 || size+records[n].WireLength() <= transferMessageSize) {
+			size += records[n].WireLength()
+			n++
+		}
 		resp := &protocol.Message{
 			Header: protocol.Header{
 				ID:    r.Header.ID,
 				Flags: protocol.NewResponseFlags(protocol.RcodeSuccess),
 			},
 			Questions: r.Questions,
-			Answers:   []*protocol.ResourceRecord{rr},
+			Answers:   records[:n:n],
 		}
+		records = records[n:]
 		resp.Header.Flags.AA = true // transfer responses are authoritative (RFC 5936, RFC 1995)
 
 		if signer != nil {

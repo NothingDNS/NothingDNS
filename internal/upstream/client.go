@@ -893,8 +893,27 @@ func (c *Client) healthCheckLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			c.checkHealth()
+			if !runUntilDone(ctx, c.checkHealth) {
+				return
+			}
 		}
+	}
+}
+
+// runUntilDone runs check and reports whether it ended before ctx was done. A
+// check waits up to twice the query timeout for a silent server; Close, and so
+// a shutdown or a reload, must not wait for it (F1045). It then ends by itself.
+func runUntilDone(ctx context.Context, check func()) bool {
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		check()
+	}()
+	select {
+	case <-ended:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 

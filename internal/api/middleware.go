@@ -11,6 +11,66 @@ import (
 	"github.com/nothingdns/nothingdns/internal/util"
 )
 
+// httpWriteTimeout is how long a client may take to accept a part of a
+// response.
+const httpWriteTimeout = 10 * time.Second
+
+// httpWriteChunk is the size of the parts a response is written in, each with
+// its own httpWriteTimeout.
+const httpWriteChunk = 64 << 10
+
+// writeDeadlineMiddleware applies httpWriteTimeout to every write instead of
+// to the whole request. http.Server.WriteTimeout starts when the request was
+// read: a request that took longer got a broken connection instead of its
+// response (a DoH query to a silent upstream, a reload of large zones), and a
+// zone export over a slow connection was cut off (F1043, F1044).
+func writeDeadlineMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dw := &deadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w)}
+		dw.setDeadline(time.Time{}) // none while the handler works
+		next.ServeHTTP(dw, r)
+		// For what net/http still has to send.
+		dw.setDeadline(time.Now().Add(httpWriteTimeout))
+	})
+}
+
+type deadlineWriter struct {
+	http.ResponseWriter
+	rc       *http.ResponseController
+	hijacked bool // the deadlines belong to the WebSocket code now
+}
+
+// setDeadline ignores errors: a writer without deadlines (httptest) has
+// nothing to limit.
+func (w *deadlineWriter) setDeadline(t time.Time) {
+	if !w.hijacked {
+		_ = w.rc.SetWriteDeadline(t)
+	}
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	written := 0
+	for {
+		chunk := p[:min(len(p), httpWriteChunk)]
+		w.setDeadline(time.Now().Add(httpWriteTimeout))
+		n, err := w.ResponseWriter.Write(chunk)
+		written += n
+		p = p[len(chunk):]
+		if err != nil || len(p) == 0 {
+			w.setDeadline(time.Time{})
+			return written, err
+		}
+	}
+}
+
+func (w *deadlineWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *deadlineWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := w.rc.Hijack()
+	w.hijacked = err == nil
+	return conn, rw, err
+}
+
 // rateLimitMiddleware applies per-IP rate limiting before auth runs.
 // This ensures that unauthenticated scan/brute-force attempts also consume
 // rate-limit budget (VULN-055). Rate-limited responses use writeErrorJSON

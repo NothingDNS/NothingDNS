@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Zone transfers over the DNS-over-TLS listener never worked**: the server sent the first message and then nothing, and `dig` refused to ask because the server did not select the ALPN protocol `dot`. AXFR and IXFR now work there, with the same `transfer.allow_list` and TSIG rules as over TCP. The XoT listener was not affected.
 - **DNS over TCP: a client that did not read its answers for more than 30 seconds got a corrupt stream afterwards**: a partly sent answer was followed by the next one. The server now closes such a connection.
 - **Answers signed with TSIG failed verification over the encrypted transports if the query asked for padding**: the padding was added after signing. Signed answers are no longer padded.
+- **HTTP requests that took longer than 10 seconds got a broken connection instead of their response.** With the default settings this happened to DoH clients whenever the only upstream server was silent (they now get SERVFAIL), and to a configuration reload with very large zones, which was applied all the same. The export of a large zone over a slow connection was cut off after 10 seconds. The 10 seconds now apply to each 64 KiB of a response, not to the whole request.
+- **Zone transfers over XoT were cut off after 60 seconds**, so that a large zone never reached a secondary behind a slow connection. The limit now applies to each message.
+- **A shutdown or a reload waited for a health check in progress when an upstream server did not answer**: up to 10 seconds, or longer with a larger `resolution.timeout`.
+
+### Changed
+
+- **Zone transfers over TCP and DoT put many records into one message** (RFC 5936 §2.2) instead of one. Large zones transfer faster and with about a third less data.
 
 ## [1.6.4] — 2026-12-29
 

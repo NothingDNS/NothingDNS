@@ -613,6 +613,7 @@ the data:
 - Multi-message transfers carry the RFC 8945 TSIG chain
 
 ### 7.5 XoT (RFC 9103)
+- A secondary has 60 seconds to accept each message, not the whole transfer
 - TLS 1.3 only, ALPN `dot` offered; `server.xot.min_tls_version` values below
   13 have no effect
 - Deny-by-default: `server.xot.ca_file` (mTLS) or `server.xot.allowed_networks`

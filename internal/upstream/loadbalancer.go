@@ -1070,7 +1070,9 @@ func (lb *LoadBalancer) healthCheckLoop(ctx context.Context, interval time.Durat
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			check()
+			if !runUntilDone(ctx, check) {
+				return
+			}
 		}
 	}
 }
