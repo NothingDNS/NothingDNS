@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -12,8 +14,8 @@ import (
 )
 
 // F1033: SIGHUP while the server starts (systemctl reload right after a start)
-// is carried out when it is ready. It used to end the process. The zone file is
-// a named pipe, so the start waits for this test.
+// is carried out when it is ready. It used to end the process. The zone file
+// is a named pipe, so the start waits for this test.
 func TestSIGHUPDuringStart(t *testing.T) {
 	dir := t.TempDir()
 	pipe := filepath.Join(dir, "example.zone")
@@ -22,6 +24,9 @@ func TestSIGHUPDuringStart(t *testing.T) {
 	}
 	yaml := fmt.Sprintf("server:\n  bind:\n    - 127.0.0.1\n  port: %d\n  http:\n    enabled: false\nstorage:\n  data_dir: %s\ndnssec:\n  enabled: false\nzones:\n  - %s\n",
 		bootRestoreFreePort(t, "udp"), filepath.Join(dir, "data"), pipe)
+	zoneText := func(serial int) string {
+		return fmt.Sprintf("$ORIGIN example.\n$TTL 60\n@ IN SOA ns h %d 1 1 1 1\n@ IN NS ns\nns IN A 192.0.2.1\n", serial)
+	}
 	// serve waits until the server opens the zone file, runs then, and
 	// delivers the zone.
 	serve := func(serial int, then func()) <-chan error {
@@ -30,7 +35,7 @@ func TestSIGHUPDuringStart(t *testing.T) {
 			f, err := os.OpenFile(pipe, os.O_WRONLY, 0)
 			if err == nil {
 				then()
-				_, err = fmt.Fprintf(f, "$ORIGIN example.\n$TTL 60\n@ IN SOA ns h %d 1 1 1 1\n@ IN NS ns\nns IN A 192.0.2.1\n", serial)
+				_, err = f.WriteString(zoneText(serial))
 				f.Close()
 			}
 			c <- err
@@ -51,8 +56,27 @@ func TestSIGHUPDuringStart(t *testing.T) {
 			t.Fatalf("%s: the zone file was not read", what)
 		}
 	}
-	started := serve(1, func() { _ = syscall.Kill(os.Getpid(), syscall.SIGHUP) })
+	// replace puts something else in the place of the pipe that is open now, so
+	// that whoever opens the zone file next does not share it.
+	replace := func(create func() error) {
+		if err := errors.Join(os.Remove(pipe), create()); err != nil {
+			t.Error(err)
+		}
+	}
+	// The signal may arrive a little after Kill, and the fake signal handler of
+	// notifyReloadBoot does not take SIGHUP: wait for it before the start goes
+	// on.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	started := serve(1, func() {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
+		<-hup
+		replace(func() error { return syscall.Mkfifo(pipe, 0o600) })
+	})
 	_, _, exited = notifyReloadBoot(t, yaml, dir)
 	await("start", started)
-	await("reload", serve(2, func() {}))
+	await("reload", serve(2, func() { // a reload opens the file twice
+		replace(func() error { return os.WriteFile(pipe, []byte(zoneText(2)), 0o600) })
+	}))
 }
