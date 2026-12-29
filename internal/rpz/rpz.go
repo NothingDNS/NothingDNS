@@ -100,6 +100,10 @@ type Engine struct {
 	// Zone files loaded.
 	files []string
 
+	// fileRules holds the rules of each file as read, for the engine that
+	// replaces this one (Start).
+	fileRules map[string][]*Rule
+
 	// Policy zones with their priorities.
 	policies map[string]int // name -> priority
 
@@ -227,6 +231,64 @@ func (e *Engine) Load() error {
 
 	e.lastReload = time.Now()
 	return nil
+}
+
+// Start loads the configured files of a new engine for a server that must run
+// even if one is missing (F1035): a file that cannot be read is logged and
+// left out, or, if previous (the engine this one replaces, nil at start) has
+// read it, keeps the rules it had.
+func (e *Engine) Start(previous *Engine) {
+	var known map[string][]*Rule
+	if previous != nil {
+		previous.mu.RLock()
+		known = previous.fileRules // never changed once Start has returned
+		previous.mu.RUnlock()
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	loaded := make(map[string][]*Rule, len(e.files))
+	for i, file := range e.files {
+		order := 0 // see Load
+		if _, explicit := e.policies[file]; !explicit {
+			order = i
+		}
+		// Read apart, so that nothing of a file that fails half-way is used.
+		part := NewEngine(Config{Policies: e.policies, Logger: e.logger})
+		part.fileRules = make(map[string][]*Rule, 1)
+		part.loadOrder = order
+		err := part.loadFile(file)
+		e.parseErrors += part.parseErrors
+		rules := part.fileRules[file]
+		if err != nil {
+			old, ok := known[file]
+			rules = make([]*Rule, len(old))
+			for j, rule := range old {
+				moved := *rule
+				moved.Order, moved.Priority = order, e.policies[file]
+				rules[j] = &moved
+			}
+			state := "NOT USED, its policy is not applied"
+			if ok {
+				state = fmt.Sprintf("its previous %d rules stay in use", len(old))
+			}
+			if !e.enabled.Load() {
+				state = "engine disabled"
+			}
+			if e.logger != nil {
+				e.logger.Warnf("rpz: cannot read file %s: %v (%s); reload when it is back", file, err, state)
+			}
+			if !ok {
+				continue
+			}
+		}
+		loaded[file] = rules
+		for _, rule := range rules {
+			e.addRule(rule)
+		}
+	}
+	e.fileRules = loaded
+	e.lastReload = time.Now()
 }
 
 // loadFile parses an RPZ zone file.
@@ -377,6 +439,9 @@ func (e *Engine) loadFile(filename string) error {
 		}
 
 		e.addRule(rule)
+		if e.fileRules != nil {
+			e.fileRules[filename] = append(e.fileRules[filename], rule)
+		}
 	}
 
 	return scanner.Err()

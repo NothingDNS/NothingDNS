@@ -331,7 +331,7 @@ Ayrıntı: [SPECIFICATION §10.4](SPECIFICATION.md#104-rolling-upgrades-mixed-ve
 | Alan | Tip | Varsayılan | Hot-reload | Açıklama |
 |---|---|---|---|---|
 | `enabled` | bool | `false` | evet | Domain bloklamayı etkinleştir |
-| `files` | []string | `[]` | evet | Yerel hosts-format blocklist dosyaları |
+| `files` | []string | `[]` | evet | Yerel hosts-format blocklist dosyaları. Okunamayan dosya sunucunun açılmasını engellemez: uyarı yazılır ve kullanılmaz, reload'da önceki içeriği korunur (`rpz` dosyaları ve `geodns.mmdb_file` için de böyle) |
 | `urls` | []string | `[]` | evet | Başlangıçta ve her reload'da indirilen listeler. Yalnızca `https://` ve genel bir IP adresi; host adı (`https://example.com/…`) kabul edilmez, uyarı yazılır ve liste kullanılmaz: böyle listeleri dosyaya indirip `files` ile verin. İndirilemeyen liste sunucunun açılmasını engellemez, arka planda yeniden denenir |
 | `base_dir` | string | `""` | evet | Dosya kaynaklarını bu dizinle sınırlar (symlink'ler çözülerek). API üzerinden çalışma anında dosya eklemek için zorunludur |
 | `cname_inspection` | bool | `true` | evet | Upstream/resolver cevabının CNAME zinciri listedeki bir ada gidiyorsa cevabı da bloklar (CNAME cloaking; NXDOMAIN + EDE Filtered). Cache ve stale cevaplarında da uygulanır; yerel zone'lar denetlenmez |

@@ -29,6 +29,7 @@ import (
 	"github.com/nothingdns/nothingdns/internal/dnssec"
 	"github.com/nothingdns/nothingdns/internal/dso"
 	"github.com/nothingdns/nothingdns/internal/filter"
+	"github.com/nothingdns/nothingdns/internal/geodns"
 	"github.com/nothingdns/nothingdns/internal/mdns"
 	"github.com/nothingdns/nothingdns/internal/metrics"
 	"github.com/nothingdns/nothingdns/internal/odoh"
@@ -356,9 +357,9 @@ func reloadSecurityPolicy(bl blocklistReloader, rpzEngine rpzReloader, logger *u
 }
 
 func reloadSecurityComponents(cfg *config.Config, current *SecurityManager, handler *integratedHandler, apiServer *api.Server, logger *util.Logger) (*SecurityManager, *SecurityManagerResult, error) {
-	var previous *blocklist.Blocklist
+	previous := &SecurityManagerResult{}
 	if current != nil {
-		previous = current.Result().Blocklist
+		previous = current.Result()
 	}
 	next, err := newSecurityManager(cfg, logger, previous)
 	if err != nil {
@@ -1586,7 +1587,52 @@ func validateConfigOnly(path string) error {
 	if err := validateRuntimeAssets(cfg); err != nil {
 		return err
 	}
+	// The server runs without these (F1034, F1035).
+	for _, problem := range append(unusableURLs(cfg), unreadablePolicyFiles(cfg)...) {
+		util.Warnf("%s", problem)
+	}
 	return nil
+}
+
+// unusableURLs lists the blocklist URLs that the server will not use.
+func unusableURLs(cfg *config.Config) (problems []string) {
+	if !cfg.Blocklist.Enabled {
+		return nil
+	}
+	for _, url := range cfg.Blocklist.URLs {
+		if err := blocklist.CheckURL(url); err != nil {
+			problems = append(problems, fmt.Sprintf("blocklist: %s is NOT USED, correct or remove it: %v", url, err))
+		}
+	}
+	return problems
+}
+
+// unreadablePolicyFiles lists the blocklist, RPZ and GeoIP files that the
+// server would start without.
+func unreadablePolicyFiles(cfg *config.Config) (problems []string) {
+	check := func(section, file string, err error) {
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: file %s cannot be read, the server would run WITHOUT it: %v", section, file, err))
+		}
+	}
+	if cfg.Blocklist.Enabled {
+		for _, file := range cfg.Blocklist.Files {
+			check("blocklist", file, blocklist.New(blocklist.Config{Enabled: true, Files: []string{file}, BaseDir: cfg.Blocklist.BaseDir}).Load())
+		}
+	}
+	if cfg.RPZ.Enabled {
+		files := append([]string(nil), cfg.RPZ.Files...)
+		for _, zone := range cfg.RPZ.Zones {
+			files = append(files, zone.File)
+		}
+		for _, file := range files {
+			check("rpz", file, rpz.NewEngine(rpz.Config{Enabled: true, Files: []string{file}}).Load())
+		}
+	}
+	if file := cfg.GeoDNS.MMDBFile; cfg.GeoDNS.Enabled && file != "" {
+		check("geodns", file, geodns.NewEngine(geodns.Config{}).LoadMMDB(file))
+	}
+	return problems
 }
 
 func validateProductionConfigOnly(path string) error {
@@ -1599,6 +1645,12 @@ func validateProductionConfigOnly(path string) error {
 	}
 	if errs := cfg.ValidateProduction(); len(errs) > 0 {
 		return fmt.Errorf("production config validation failed: %s", strings.Join(errs, "; "))
+	}
+	if errs := unreadablePolicyFiles(cfg); len(errs) > 0 {
+		return fmt.Errorf("production config validation failed: %s", strings.Join(errs, "; "))
+	}
+	for _, problem := range unusableURLs(cfg) {
+		util.Warnf("%s", problem)
 	}
 	if err := validateRuntimeAssets(cfg); err != nil {
 		return err
@@ -1640,14 +1692,6 @@ func validateRuntimeAssets(cfg *config.Config) error {
 			if _, err := loadZoneSigner(z, cfg.DNSSEC.Signing); err != nil {
 				// The server runs then, and always has (F1019).
 				util.Warnf("DNSSEC: zone %s in view %s is served UNSIGNED, cannot build its signer: %v", z.Origin, view.Name, err)
-			}
-		}
-	}
-	if cfg.Blocklist.Enabled {
-		for _, url := range cfg.Blocklist.URLs {
-			if err := blocklist.CheckURL(url); err != nil {
-				// The server runs without this list (F1034).
-				util.Warnf("blocklist: %s is NOT USED, correct or remove it: %v", url, err)
 			}
 		}
 	}

@@ -2572,8 +2572,7 @@ func TestValidateBlocklist(t *testing.T) {
 					Files:   []string{"/nonexistent/blocklist.txt"},
 				},
 			},
-			wantErr: true,
-			errMsg:  "does not exist",
+			wantErr: false, // the server runs without it (F1035)
 		},
 	}
 

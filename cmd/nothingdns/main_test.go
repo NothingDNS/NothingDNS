@@ -7491,20 +7491,6 @@ func TestCheckRPZResponseIP_Redirect(t *testing.T) {
 	}
 }
 
-func TestNewSecurityManager_GeoMMDBError(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.GeoDNS.Enabled = true
-	cfg.GeoDNS.MMDBFile = "/nonexistent/file.mmdb"
-	logger := util.NewLogger(util.ERROR, util.TextFormat, nil)
-	mgr, err := NewSecurityManager(cfg, logger)
-	if err == nil {
-		t.Fatal("expected GeoDNS MMDB load error")
-	}
-	if mgr != nil {
-		t.Fatal("expected nil manager on GeoDNS MMDB load error")
-	}
-}
-
 func TestNewSecurityManager_DNS64Error(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DNS64.Enabled = true

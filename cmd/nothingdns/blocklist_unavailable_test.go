@@ -107,18 +107,46 @@ func TestReloadKeepsEntriesOfUnavailableBlocklistURL(t *testing.T) {
 	}
 }
 
-// -validate-config names a URL that the server will not use (F1034).
-func TestValidateReportsUnusableBlocklistURL(t *testing.T) {
+// -validate-config names what the server will not use, but calls the config
+// valid (F1034, F1035); -validate-production-config refuses missing files.
+func TestValidateReportsUnusableSources(t *testing.T) {
 	var log strings.Builder
 	old := util.GetDefaultLogger()
 	util.SetDefaultLogger(util.NewLogger(util.WARN, util.TextFormat, &log))
 	defer util.SetDefaultLogger(old)
-	cfg := blocklistTestConfig(t, "https://lists.example/list.txt")
-	cfg.Blocklist.URLs = append(cfg.Blocklist.URLs, "https://198.51.100.1/list.txt")
-	if err := validateRuntimeAssets(cfg); err != nil {
+	path := filepath.Join(t.TempDir(), "c.yaml")
+	body := `blocklist:
+  enabled: true
+  files:
+    - /nonexistent/list.txt
+  urls:
+    - https://lists.example/list.txt
+    - https://198.51.100.1/list.txt
+rpz:
+  enabled: true
+  zones:
+    - name: policy
+      file: /nonexistent/policy.rpz
+geodns:
+  enabled: true
+  mmdb_file: /nonexistent/geo.mmdb
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := log.String(); !strings.Contains(got, "https://lists.example/list.txt is NOT USED") || strings.Contains(got, "198.51.100.1") {
-		t.Errorf("log = %q", got)
+	if err := validateConfigOnly(path); err != nil {
+		t.Fatal(err)
+	}
+	got := log.String()
+	for _, want := range []string{"https://lists.example/list.txt is NOT USED", "/nonexistent/list.txt", "/nonexistent/policy.rpz", "/nonexistent/geo.mmdb"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no warning about %s in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "198.51.100.1") {
+		t.Errorf("a usable URL is reported: %q", got)
+	}
+	if err := validateProductionConfigOnly(path); err == nil {
+		t.Error("the production check accepts missing files")
 	}
 }

@@ -825,14 +825,11 @@ func (c *Config) validateBlocklist() []string {
 		return errors
 	}
 
-	// Validate blocklist files exist
+	// A file that does not exist is no error: the server runs without it
+	// and warns (F1035). So for RPZ and GeoDNS below.
 	for _, file := range c.Blocklist.Files {
 		if file == "" {
 			errors = append(errors, "blocklist: file path cannot be empty")
-			continue
-		}
-		if _, err := os.Stat(file); os.IsNotExist(err) {
-			errors = append(errors, fmt.Sprintf("blocklist: file '%s' does not exist", file))
 		}
 	}
 
@@ -849,39 +846,11 @@ func (c *Config) validateRPZ() []string {
 	for _, file := range c.RPZ.Files {
 		if file == "" {
 			errors = append(errors, "rpz: file path cannot be empty")
-			continue
-		}
-		if _, err := os.Stat(file); os.IsNotExist(err) {
-			errors = append(errors, fmt.Sprintf("rpz: file '%s' does not exist", file))
 		}
 	}
 	for _, pz := range c.RPZ.Zones {
 		if pz.File == "" {
 			errors = append(errors, "rpz: zone file path cannot be empty")
-			continue
-		}
-		if _, err := os.Stat(pz.File); os.IsNotExist(err) {
-			errors = append(errors, fmt.Sprintf("rpz: zone file '%s' does not exist", pz.File))
-		}
-	}
-
-	return errors
-}
-
-func (c *Config) validateGeoDNS() []string {
-	var errors []string
-
-	if !c.GeoDNS.Enabled {
-		return errors
-	}
-
-	mmdbFile := strings.TrimSpace(c.GeoDNS.MMDBFile)
-	if mmdbFile != "" {
-		info, err := os.Stat(mmdbFile)
-		if err != nil {
-			errors = append(errors, fmt.Sprintf("geodns.mmdb_file: cannot access '%s': %v", mmdbFile, err))
-		} else if info.IsDir() {
-			errors = append(errors, fmt.Sprintf("geodns.mmdb_file: '%s' must be a file, not a directory", mmdbFile))
 		}
 	}
 

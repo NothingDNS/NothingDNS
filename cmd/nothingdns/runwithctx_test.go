@@ -397,35 +397,6 @@ func TestRunWithContext_SystemdNotify(t *testing.T) {
 // ` branches inside runWithContext.
 // ============================================================================
 
-// TestRunWithContext_InvalidBlocklist exercises the NewSecurityManager
-// branch inside runWithContext (blocklist load failure).
-func TestRunWithContext_InvalidBlocklist(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "config.yaml")
-	// A path that is a directory (not a real URL/file) makes the
-	// blocklist loader error out.
-	badSource := dir // directory is not a blocklist source
-	body := []byte("server:\n  listen:\n    - 127.0.0.1:0\n  udp_bind:\n    - 127.0.0.1:0\n  tcp_bind:\n    - 127.0.0.1:0\nlogging:\n  level: error\n  format: text\n  output: stderr\nmetrics:\n  enabled: false\ncache:\n  enabled: false\nacl:\n  rules: []\nblocklist:\n  enabled: true\n  files:\n    - " + badSource + "\n  urls: []\nsources: []\n" + "storage:\n  data_dir: " + filepath.Join(dir, "data") + "\n")
-	if err := os.WriteFile(cfgPath, body, 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-
-	cfg, err := loadConfig(cfgPath)
-	if err != nil {
-		t.Fatalf("loadConfig: %v", err)
-	}
-	err = runWithContext(context.Background(), cfg)
-	if err == nil {
-		t.Fatal("runWithContext should fail when blocklist load fails")
-	}
-	// Verify the error mentions either the security manager or blocklist.
-	if err != nil && err.Error() != "" {
-		// Whatever the manager surfaces — we just want to know the path
-		// was exercised.
-		t.Logf("expected error path: %v", err)
-	}
-}
-
 // TestRunWithContext_TransferInitError extends the runWithContext error
 // path coverage to the NewTransferManager journal-store init failure
 // branch. We point Storage.DataDir at a regular file (not a directory)

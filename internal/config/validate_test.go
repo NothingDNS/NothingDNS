@@ -651,12 +651,11 @@ func TestValidateGeoDNS(t *testing.T) {
 			},
 		},
 		{
-			name: "enabled with missing mmdb file",
+			name: "enabled with missing mmdb file (the server runs without it, F1035)",
 			mutate: func(c *Config) {
 				c.GeoDNS.Enabled = true
 				c.GeoDNS.MMDBFile = filepath.Join(tmpDir, "missing.mmdb")
 			},
-			errSubstr: "geodns.mmdb_file: cannot access",
 		},
 		{
 			name: "enabled with mmdb directory",
@@ -664,7 +663,6 @@ func TestValidateGeoDNS(t *testing.T) {
 				c.GeoDNS.Enabled = true
 				c.GeoDNS.MMDBFile = tmpDir
 			},
-			errSubstr: "geodns.mmdb_file",
 		},
 	}
 

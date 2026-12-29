@@ -172,6 +172,31 @@ func (e *Engine) LoadMMDB(path string) error {
 	return nil
 }
 
+// KeepMMDB takes over the database of the engine this one replaces, for a
+// reload whose database file cannot be read (F1035). It reports whether there
+// was one.
+func (e *Engine) KeepMMDB(previous *Engine) bool {
+	if previous == nil {
+		return false
+	}
+	previous.mu.RLock()
+	defer previous.mu.RUnlock()
+	if !previous.mmdbLoaded {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.mmdbData = previous.mmdbData // replaced by LoadMMDB, never changed
+	e.mmdbIPv4Count = previous.mmdbIPv4Count
+	e.mmdbIPv6Count = previous.mmdbIPv6Count
+	e.mmdbTreeSize = previous.mmdbTreeSize
+	e.mmdbRecordSize = previous.mmdbRecordSize
+	e.mmdbIPVersion = previous.mmdbIPVersion
+	e.mmdbNodeCount = previous.mmdbNodeCount
+	e.mmdbLoaded = true
+	return true
+}
+
 func readMMDBFile(path string, maxSize int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {

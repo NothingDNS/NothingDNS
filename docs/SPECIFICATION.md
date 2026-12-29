@@ -673,7 +673,12 @@ the data:
   after 30 seconds, then at doubling intervals of up to 30 minutes; after a
   reload the list's previous entries stay in use until then. A URL that is not
   allowed is logged and not used. A downloaded list is fetched again only by a
-  reload. A file that cannot be read is an error
+  reload
+- A file that is missing or cannot be read (blocklist, RPZ and
+  `geodns.mmdb_file`) does not keep the server from starting: it is logged and
+  not used, so its names are not blocked. After a reload the content it had
+  before stays in use. It is read again by the next reload, not by itself.
+  `-validate-config` warns about it; `-validate-production-config` refuses it
 - A listed name blocks itself and its subdomains
 - The header lines of a hosts file are not entries: `localhost` and names below
   it (answered locally, RFC 6761), `localhost.localdomain`, `local`,

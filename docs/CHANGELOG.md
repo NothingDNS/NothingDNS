@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A blocklist URL that could not be downloaded kept the server from starting**: it waited up to 30 seconds for each URL without answering any query, and then ended. A reload was refused for the same reason, so that zone changes were not applied either. A start or reload now waits at most 5 seconds for the lists. Downloads that take longer, or that fail and are repeated, go on in the background with a warning in the log. At a start the names of such a list are not blocked until it has arrived; after a reload its previous entries stay in use.
+- **A missing or unreadable blocklist, RPZ or GeoIP file kept the server from starting**, and a reload with one was refused, so that zone changes were not applied either. The server now runs without the file and logs a warning (`NOT USED`): **the names in it are not blocked until a reload finds it again**. If the file was read before, a reload keeps its previous content. `-validate-config` warns about such files; `-validate-production-config` still refuses them.
 - **The examples for `blocklist.urls` could not work**: they had host names, but only public IP addresses are accepted, and the server did not start with them although `-validate-config` called the configuration valid. Such a URL is now reported by `-validate-config` and in the log, and the server runs without that list. The documentation shows how to use lists that have a host name.
 
 ## [1.6.3] — 2026-12-29

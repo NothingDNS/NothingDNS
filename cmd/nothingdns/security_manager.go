@@ -42,16 +42,17 @@ type SecurityManager struct {
 
 // NewSecurityManager creates a new security manager with the given configuration.
 func NewSecurityManager(cfg *config.Config, logger *util.Logger) (*SecurityManager, error) {
-	return newSecurityManager(cfg, logger, nil)
+	return newSecurityManager(cfg, logger, &SecurityManagerResult{})
 }
 
 // blocklistWait is how long a start or a reload waits for the blocklist URLs.
 // Lists that take longer are applied when they arrive (F1034).
 const blocklistWait = 5 * time.Second
 
-// newSecurityManager builds the manager that replaces the one with the
-// blocklist previous (nil at start).
-func newSecurityManager(cfg *config.Config, logger *util.Logger, previous *blocklist.Blocklist) (_ *SecurityManager, err error) {
+// newSecurityManager builds the manager that replaces the one with the result
+// previous (empty at start). Blocklist, RPZ and GeoIP sources that cannot be
+// read keep what they held there, or are left out with a warning (F1035).
+func newSecurityManager(cfg *config.Config, logger *util.Logger, previous *SecurityManagerResult) (_ *SecurityManager, err error) {
 	mgr := &SecurityManager{logger: logger}
 	defer func() {
 		if err != nil {
@@ -72,9 +73,8 @@ func newSecurityManager(cfg *config.Config, logger *util.Logger, previous *block
 	if !cfg.Blocklist.Enabled {
 		wait = 0
 	}
-	if err := mgr.result.Blocklist.Start(previous, wait); err != nil {
-		return nil, fmt.Errorf("loading blocklist: %w", err)
-	} else if cfg.Blocklist.Enabled {
+	mgr.result.Blocklist.Start(previous.Blocklist, wait)
+	if cfg.Blocklist.Enabled {
 		stats := mgr.result.Blocklist.Stats()
 		logger.Infof("Blocklist loaded with %d entries from %d files and %d URLs", stats.TotalBlocks, stats.Files, stats.URLs)
 	}
@@ -96,9 +96,8 @@ func newSecurityManager(cfg *config.Config, logger *util.Logger, previous *block
 		Policies: policies,
 		Logger:   logger,
 	})
-	if err := mgr.result.RPZEngine.Load(); err != nil {
-		return nil, fmt.Errorf("loading RPZ zones: %w", err)
-	} else if cfg.RPZ.Enabled {
+	mgr.result.RPZEngine.Start(previous.RPZEngine)
+	if cfg.RPZ.Enabled {
 		stats := mgr.result.RPZEngine.Stats()
 		logger.Infof("RPZ engine loaded with %d rules from %d files", stats.TotalRules, stats.Files)
 	}
@@ -108,7 +107,11 @@ func newSecurityManager(cfg *config.Config, logger *util.Logger, previous *block
 		mgr.result.GeoEngine = geodns.NewEngine(geodns.Config{Enabled: true})
 		if cfg.GeoDNS.MMDBFile != "" {
 			if err := mgr.result.GeoEngine.LoadMMDB(cfg.GeoDNS.MMDBFile); err != nil {
-				return nil, fmt.Errorf("loading GeoDNS MMDB: %w", err)
+				state := "GeoDNS rules answer with their default record"
+				if mgr.result.GeoEngine.KeepMMDB(previous.GeoEngine) {
+					state = "the previous database stays in use"
+				}
+				logger.Warnf("GeoDNS: cannot read geodns.mmdb_file %s: %v (%s); reload when it is back", cfg.GeoDNS.MMDBFile, err, state)
 			} else {
 				logger.Infof("GeoDNS MMDB loaded from %s", cfg.GeoDNS.MMDBFile)
 			}

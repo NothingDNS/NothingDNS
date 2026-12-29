@@ -11,40 +11,6 @@ import (
 	"github.com/nothingdns/nothingdns/internal/util"
 )
 
-func TestNewSecurityManagerBlocklistLoadError(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Blocklist.Enabled = true
-	cfg.Blocklist.Files = []string{filepath.Join(t.TempDir(), "missing-blocklist.txt")}
-
-	mgr, err := NewSecurityManager(cfg, util.NewLogger(util.ERROR, util.TextFormat, nil))
-	if err == nil {
-		t.Fatal("expected blocklist load error")
-	}
-	if mgr != nil {
-		t.Fatal("expected nil manager on blocklist load error")
-	}
-	if !strings.Contains(err.Error(), "loading blocklist") {
-		t.Fatalf("error = %q, want blocklist context", err)
-	}
-}
-
-func TestNewSecurityManagerRPZLoadError(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.RPZ.Enabled = true
-	cfg.RPZ.Files = []string{filepath.Join(t.TempDir(), "missing-rpz.zone")}
-
-	mgr, err := NewSecurityManager(cfg, util.NewLogger(util.ERROR, util.TextFormat, nil))
-	if err == nil {
-		t.Fatal("expected RPZ load error")
-	}
-	if mgr != nil {
-		t.Fatal("expected nil manager on RPZ load error")
-	}
-	if !strings.Contains(err.Error(), "loading RPZ zones") {
-		t.Fatalf("error = %q, want RPZ context", err)
-	}
-}
-
 func TestNewSecurityManagerDNS64ExcludeNetError(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DNS64.Enabled = true

@@ -36,36 +36,6 @@ func newMgrLogger() *util.Logger {
 // NewSecurityManager error paths
 // ============================================================================
 
-// TestNewSecurityManager_BlocklistLoadError drives the "loading blocklist:
-// %w" error path via a directory masquerading as a blocklist file.
-func TestNewSecurityManager_BlocklistLoadError(t *testing.T) {
-	cfg := &config.Config{
-		Blocklist: config.BlocklistConfig{
-			Enabled: true,
-			Files:   []string{t.TempDir()}, // a directory is not a blocklist source
-		},
-	}
-	_, err := NewSecurityManager(cfg, newMgrLogger())
-	if err == nil {
-		t.Fatal("NewSecurityManager should fail when blocklist file is a directory")
-	}
-}
-
-// TestNewSecurityManager_GeoDNSMissingFile drives the GeoDNS MMDB-load
-// error path by pointing GeoDNS.MMDBFile at a non-existent file.
-func TestNewSecurityManager_GeoDNSMissingFile(t *testing.T) {
-	cfg := &config.Config{
-		GeoDNS: config.GeoDNSConfig{
-			Enabled:  true,
-			MMDBFile: "/nonexistent/geodns.mmdb",
-		},
-	}
-	_, err := NewSecurityManager(cfg, newMgrLogger())
-	if err == nil {
-		t.Fatal("NewSecurityManager should fail when GeoDNS MMDB file is missing")
-	}
-}
-
 // TestNewSecurityManager_HappyPath covers the success branch.
 func TestNewSecurityManager_HappyPath(t *testing.T) {
 	cfg := &config.Config{}

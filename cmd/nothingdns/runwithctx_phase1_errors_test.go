@@ -52,7 +52,7 @@ func waitForStableWorkerCount(sample func() int) int {
 }
 
 // F783: every startup error after cache persistence begins must retire the
-// worker. Repeated invalid blocklist starts used to leave one worker each.
+// worker. Repeated failed starts used to leave one worker each.
 func TestRunWithContext_StartupErrorStopsCachePersistence(t *testing.T) {
 	control := NewCacheManager(config.DefaultConfig(), util.NewLogger(util.ERROR, util.TextFormat, nil))
 	control.StartPersistence(time.Hour)
@@ -62,10 +62,10 @@ func TestRunWithContext_StartupErrorStopsCachePersistence(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		cfg := config.DefaultConfig()
 		cfg.ZoneDir = t.TempDir()
-		cfg.Blocklist.Enabled = true
-		cfg.Blocklist.Files = []string{t.TempDir()}
+		cfg.DNS64.Enabled = true
+		cfg.DNS64.PrefixLen = 99
 		if err := runWithContext(context.Background(), cfg); err == nil {
-			t.Fatal("expected startup to fail for a directory blocklist source")
+			t.Fatal("expected startup to fail for an invalid DNS64 prefix length")
 		}
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -88,10 +88,10 @@ func TestRunWithContext_StartupErrorStopsUpstream(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		cfg := config.DefaultConfig()
 		cfg.ZoneDir = t.TempDir()
-		cfg.Blocklist.Enabled = true
-		cfg.Blocklist.Files = []string{t.TempDir()}
+		cfg.DNS64.Enabled = true
+		cfg.DNS64.PrefixLen = 99
 		if err := runWithContext(context.Background(), cfg); err == nil {
-			t.Fatal("expected startup to fail for a directory blocklist source")
+			t.Fatal("expected startup to fail for an invalid DNS64 prefix length")
 		}
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -166,42 +166,6 @@ func runPhase1Error(cfg *config.Config, timeout time.Duration) error {
 		case <-time.After(60 * time.Second):
 			panic("runWithContext did not return within 60s after SIGTERM")
 		}
-	}
-}
-
-// TestPhase1Error_Blocklist drives the NewSecurityManager blocklist
-// load-failure branch inside runWithContext. A directory masquerading
-// as a blocklist file produces an "is a directory" error.
-func TestPhase1Error_Blocklist(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
-			Bind:    []string{"127.0.0.1:0"},
-			UDPBind: []string{"127.0.0.1:0"},
-			TCPBind: []string{"127.0.0.1:0"},
-		},
-		Logging:   config.LoggingConfig{Level: "error", Format: "text", Output: "stderr"},
-		Blocklist: config.BlocklistConfig{Enabled: true, Files: []string{t.TempDir()}},
-		ACL:       []config.ACLRule{},
-	}
-	if err := runPhase1Error(cfg, 3*time.Second); err == nil {
-		t.Fatal("expected blocklist error, got nil")
-	}
-}
-
-// TestPhase1Error_GeoDNS drives the GeoDNS MMDB-load error branch.
-func TestPhase1Error_GeoDNS(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
-			Bind:    []string{"127.0.0.1:0"},
-			UDPBind: []string{"127.0.0.1:0"},
-			TCPBind: []string{"127.0.0.1:0"},
-		},
-		Logging: config.LoggingConfig{Level: "error", Format: "text", Output: "stderr"},
-		GeoDNS:  config.GeoDNSConfig{Enabled: true, MMDBFile: "/nonexistent/geodns.mmdb"},
-		ACL:     []config.ACLRule{},
-	}
-	if err := runPhase1Error(cfg, 3*time.Second); err == nil {
-		t.Fatal("expected GeoDNS MMDB error, got nil")
 	}
 }
 

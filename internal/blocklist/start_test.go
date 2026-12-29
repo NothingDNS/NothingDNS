@@ -51,9 +51,7 @@ func startScripted(t *testing.T, previous *Blocklist) (*Blocklist, scriptedTrans
 	bl.httpClient.Transport = tr
 	bl.retryPause = time.Millisecond
 	t.Cleanup(func() { _ = bl.Close() })
-	if err := bl.Start(previous, 0); err != nil {
-		t.Fatal(err)
-	}
+	bl.Start(previous, 0)
 	return bl, tr
 }
 
@@ -134,13 +132,13 @@ func TestStartDoesNotWaitForSilentServers(t *testing.T) {
 	bl := New(Config{Enabled: true, URLs: []string{startURL, "https://198.51.100.2/a", "https://198.51.100.3/a"}})
 	bl.httpClient.Transport = scriptedTransport{requests: make(chan chan string)}
 	defer bl.Close()
-	done := make(chan error, 1)
-	go func() { done <- bl.Start(nil, 10*time.Millisecond) }()
+	done := make(chan struct{})
+	go func() {
+		bl.Start(nil, 10*time.Millisecond)
+		close(done)
+	}()
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
+	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Start waits for silent servers")
 	}

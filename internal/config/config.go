@@ -871,7 +871,6 @@ func (c *Config) Validate() []string {
 	errors = append(errors, c.validateRPZ()...)
 
 	// Validate GeoDNS configuration
-	errors = append(errors, c.validateGeoDNS()...)
 
 	// Validate DNS64 configuration
 	errors = append(errors, c.validateDNS64()...)

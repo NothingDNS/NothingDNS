@@ -2,6 +2,7 @@ package blocklist
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -23,26 +24,31 @@ const (
 func CheckURL(url string) error { return validateBlocklistURL(url) }
 
 // Start loads the configured sources of a new blocklist for a server that
-// must run even if a list's server does not answer (F1034). Files are read
-// first; one that cannot be read is an error while the blocklist is enabled.
-// URLs are downloaded in the background, and Start waits for their first
-// attempt no longer than wait. A failed download is logged and repeated until
-// it succeeds, the source is removed, or Close.
+// must run even if a source is unavailable (F1034, F1035). A file that cannot
+// be read is logged and left out. URLs are downloaded in the background, and
+// Start waits for their first attempt no longer than wait. A failed download
+// is logged and repeated until it succeeds, the source is removed, or Close.
 //
-// previous is the blocklist this one replaces (nil at start): a URL that both
-// have keeps its entries until it has been downloaded again.
-func (bl *Blocklist) Start(previous *Blocklist, wait time.Duration) error {
-	known := previous.urlEntries()
+// previous is the blocklist this one replaces (nil at start): a source that
+// both have keeps its entries until it can be read again.
+func (bl *Blocklist) Start(previous *Blocklist, wait time.Duration) {
+	known := previous.loadedSources()
 
 	bl.mu.Lock()
 	for _, file := range bl.files {
 		if err := bl.loadFile(file); err != nil {
-			err = fmt.Errorf("loading blocklist %s: %w", file, err)
-			if bl.enabled.Load() {
-				bl.mu.Unlock()
-				return err
+			// Drop what was read before the error.
+			delete(bl.sourceEntries, file)
+			state := "NOT USED, its names are not blocked"
+			if entries, ok := known[file]; ok {
+				bl.sourceEntries[file] = entries
+				state = fmt.Sprintf("its previous %d entries stay in use", len(entries))
 			}
-			util.Warnf("blocklist: %v (blocklist disabled)", err)
+			if !bl.enabled.Load() {
+				state = "blocklist disabled"
+			}
+			util.Warnf("blocklist: cannot read file %s: %v (%s); reload when it is back", file, err, state)
+			bl.rebuildEntriesLocked()
 		}
 	}
 	var urls []string
@@ -94,10 +100,9 @@ func (bl *Blocklist) Start(previous *Blocklist, wait time.Duration) error {
 			if len(late) > 0 && bl.enabled.Load() {
 				util.Warnf("blocklist: not waiting any longer for %s, the download goes on in the background", strings.Join(late, ", "))
 			}
-			return nil
+			return
 		}
 	}
-	return nil
 }
 
 // download fetches url until it succeeds, the source is removed, or Close.
@@ -175,19 +180,13 @@ func (bl *Blocklist) urlState(url string) (entries int, wanted bool) {
 	return len(bl.sourceEntries[url]), bl.ctx.Err() == nil && containsString(bl.urls, url)
 }
 
-// urlEntries returns the entries of the URL sources that have been downloaded.
-// The maps are shared: a URL's map is replaced, never changed.
-func (bl *Blocklist) urlEntries() map[string]map[string]Entry {
+// loadedSources returns the entries of every source that has been read. The
+// maps are shared: once read, a source's map is replaced, never changed.
+func (bl *Blocklist) loadedSources() map[string]map[string]Entry {
 	if bl == nil {
 		return nil
 	}
 	bl.mu.RLock()
 	defer bl.mu.RUnlock()
-	known := make(map[string]map[string]Entry, len(bl.urls))
-	for _, url := range bl.urls {
-		if entries, ok := bl.sourceEntries[url]; ok {
-			known[url] = entries
-		}
-	}
-	return known
+	return maps.Clone(bl.sourceEntries)
 }
