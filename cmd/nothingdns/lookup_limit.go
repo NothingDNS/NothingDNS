@@ -44,7 +44,8 @@ func (l *lookupLimit) warnDue() bool {
 // or with SERVFAIL.
 func limitLookups(h *integratedHandler, next Stage) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.resolver == nil && h.upstream == nil && h.loadBalancer == nil {
+		live := h.live()
+		if live.resolver == nil && live.upstream == nil && live.loadBalancer == nil {
 			return next(ctx, q, w)
 		}
 		if h.lookups.begin() {

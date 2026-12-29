@@ -815,9 +815,8 @@ func (h *integratedHandler) updateNeedsForward(r *protocol.Message, zoneName str
 // forwardUpdatesEnabled reports cluster.forward_updates (F569): follower
 // UPDATE forwarding is opt-in; when off a follower answers REFUSED.
 func (h *integratedHandler) forwardUpdatesEnabled() bool {
-	h.runtimeMu.RLock()
-	defer h.runtimeMu.RUnlock()
-	return h.config != nil && h.config.Cluster.ForwardUpdates
+	cfg := h.live().config
+	return cfg != nil && cfg.Cluster.ForwardUpdates
 }
 
 func messageHasTSIG(m *protocol.Message) bool {

@@ -91,8 +91,9 @@ func rpzQNAMEOutranks(eng *rpz.Engine, qname string, clientRule *rpz.Rule) bool 
 // F888). A client query for name first meets its QNAME rule, and a PASSTHRU
 // there outranks the response rules (F885).
 func (h *integratedHandler) cacheableUnderPolicy(query *protocol.Message, question *protocol.Question, name string, resp *protocol.Message) bool {
+	live := h.live()
 	rpzW := &rpzPassthruWriter{ResponseWriter: prefetchDiscardWriter{}}
-	if eng := h.security.RPZEngine; eng != nil {
+	if eng := live.security.RPZEngine; eng != nil {
 		if rule := eng.QNAMEPolicy(name); rule != nil && rule.Action == rpz.ActionPassThrough {
 			rpzW.state.passthru = rule
 		}

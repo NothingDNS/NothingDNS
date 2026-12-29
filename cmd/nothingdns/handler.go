@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nothingdns/nothingdns/internal/audit"
@@ -49,7 +50,8 @@ func logErrorf(format string, args ...interface{}) {
 type integratedHandler struct {
 	lookups       lookupLimit // see limitLookups
 	config        *config.Config
-	runtimeMu     sync.RWMutex
+	runtimeMu     sync.RWMutex                 // guards the fields of liveSettings, and pipeline
+	published     atomic.Pointer[liveSettings] // see live
 	logger        *util.Logger
 	upstream      *upstream.Client
 	loadBalancer  *upstream.LoadBalancer
@@ -67,7 +69,7 @@ type integratedHandler struct {
 	zoneSignersMu   sync.RWMutex
 	// signedViewZones holds the split-horizon view zones that get a signer, by
 	// origin (setSignedViewZones). Guarded by zoneSignersMu, not runtimeMu: an
-	// UPDATE request, which holds runtimeMu, reaches ensureZoneSigners.
+	// UPDATE request reaches ensureZoneSigners.
 	signedViewZones map[string]*zone.Zone
 	// zoneSignersChanged publishes a replaced signer map to its other readers
 	// (the API server); the map is never mutated in place (F722).
@@ -132,16 +134,7 @@ func (h *integratedHandler) ServeDNS(w server.ResponseWriter, r *protocol.Messag
 		h.runtimeMu.Unlock()
 	}
 
-	// The read lock is deliberately held for the WHOLE request, not just
-	// field reads: hot reload swaps components under runtimeMu.Lock() and
-	// then Stop()s the old ones. Holding the RLock until the request
-	// finishes guarantees no in-flight request is still using a component
-	// when it is stopped (the writer waits for all readers to drain).
-	// Cost: a SIGHUP under load stalls new queries until in-flight ones
-	// complete — bounded by the request timeout. Shortening this lock
-	// requires refcounted/deferred component teardown first.
-	h.runtimeMu.RLock()
-	defer h.runtimeMu.RUnlock()
+	// No lock is held while the request runs (F1031, liveSettings).
 	pipeline.ServeDNS(h, w, r)
 }
 
@@ -150,21 +143,22 @@ func (h *integratedHandler) ServeDNS(w server.ResponseWriter, r *protocol.Messag
 // A records via the same upstream path and returns a synthesized AAAA response.
 // Returns true if a synthesized response was written, false otherwise.
 func (h *integratedHandler) tryDNS64Synthesis(ctx context.Context, w server.ResponseWriter, r *protocol.Message, q *protocol.Question, resp *protocol.Message) bool {
-	if h.security.DNS64Synth == nil {
+	live := h.live()
+	if live.security.DNS64Synth == nil {
 		return false
 	}
 	// RFC 6147 §5.1.4: AAAA records in the exclusion set are unusable for an
 	// IPv6-only client. Drop them before anything else looks at the answer, so
 	// an answer holding only such records counts as empty (synthesis follows)
 	// and the offending records are never returned.
-	h.security.DNS64Synth.FilterExcludedAAAA(q, resp)
+	live.security.DNS64Synth.FilterExcludedAAAA(q, resp)
 	// RFC 6147 §5.5: when the client sets CD=1 it is performing its own DNSSEC
 	// validation and would be misled by a synthesised AAAA that we cannot
 	// authenticate. Skip synthesis in that case.
 	if r.Header.Flags.CD {
 		return false
 	}
-	if !h.security.DNS64Synth.ShouldSynthesize(q, resp) {
+	if !live.security.DNS64Synth.ShouldSynthesize(q, resp) {
 		return false
 	}
 
@@ -181,24 +175,24 @@ func (h *integratedHandler) tryDNS64Synthesis(ctx context.Context, w server.Resp
 	// validating like the main query: without RRSIGs the validator rejects
 	// the A answer of a signed zone as Bogus (F655).
 	outQuery := aQuery
-	if h.validator != nil {
+	if live.validator != nil {
 		outQuery = withDOBit(aQuery)
 	}
 	var aResp *protocol.Message
-	if h.resolver != nil {
+	if live.resolver != nil {
 		// The resolver stage answered the AAAA query, so the A query goes
 		// the same way: with only the iterative resolver (no upstream
 		// servers) DNS64 never synthesized (F658).
-		resolveCtx, cancel := context.WithTimeout(ctx, iterativeResolveTimeout(h.config))
-		aResp, err = h.resolver.Resolve(resolveCtx, qname, protocol.TypeA)
+		resolveCtx, cancel := context.WithTimeout(ctx, iterativeResolveTimeout(live.config))
+		aResp, err = live.resolver.Resolve(resolveCtx, qname, protocol.TypeA)
 		cancel()
 		if aResp != nil {
 			aResp.Header.ID = aQuery.Header.ID
 		}
-	} else if h.loadBalancer != nil {
-		aResp, err = h.loadBalancer.QueryContext(ctx, outQuery)
-	} else if h.upstream != nil {
-		aResp, err = h.upstream.QueryContext(ctx, outQuery)
+	} else if live.loadBalancer != nil {
+		aResp, err = live.loadBalancer.QueryContext(ctx, outQuery)
+	} else if live.upstream != nil {
+		aResp, err = live.upstream.QueryContext(ctx, outQuery)
 	} else {
 		return false
 	}
@@ -218,7 +212,7 @@ func (h *integratedHandler) tryDNS64Synthesis(ctx context.Context, w server.Resp
 		return false
 	}
 
-	if handled, _, _ := h.validateDNSSECResponse(ctx, w, r, qname, aResp); handled {
+	if handled, _, _ := h.validateDNSSECResponse(ctx, live, w, r, qname, aResp); handled {
 		return true
 	}
 	if handled, err := h.applyRPZResponsePolicyWithError(w, r, q, aResp, qname); handled || err != nil {
@@ -240,7 +234,7 @@ func (h *integratedHandler) tryDNS64Synthesis(ctx context.Context, w server.Resp
 		return false
 	}
 
-	synthesized := h.security.DNS64Synth.SynthesizeResponse(q, aResp)
+	synthesized := live.security.DNS64Synth.SynthesizeResponse(q, aResp)
 	if synthesized == nil || len(synthesized.Answers) == 0 {
 		return false
 	}
@@ -264,13 +258,14 @@ func (h *integratedHandler) tryDNS64Synthesis(ctx context.Context, w server.Resp
 
 // validateDNSSECResponse returns handled (a SERVFAIL was written), validated
 // (Secure, AD set) and bogus (Bogus/Indeterminate data passed through to a
-// CD=1 client, which the caller must not cache for CD=0 clients).
-func (h *integratedHandler) validateDNSSECResponse(ctx context.Context, w server.ResponseWriter, r *protocol.Message, qname string, resp *protocol.Message) (handled, validated, bogus bool) {
-	if h.validator == nil {
+// CD=1 client, which the caller must not cache for CD=0 clients). live is the
+// set the query was sent under: it decided whether signatures were requested.
+func (h *integratedHandler) validateDNSSECResponse(ctx context.Context, live *liveSettings, w server.ResponseWriter, r *protocol.Message, qname string, resp *protocol.Message) (handled, validated, bogus bool) {
+	if live.validator == nil {
 		return false, false, false
 	}
 
-	result, valErr := h.validator.ValidateResponse(ctx, resp, qname)
+	result, valErr := live.validator.ValidateResponse(ctx, resp, qname)
 	if valErr != nil {
 		h.logger.Warnf("DNSSEC validation error for %s: %v", qname, valErr)
 	}
@@ -281,7 +276,7 @@ func (h *integratedHandler) validateDNSSECResponse(ctx context.Context, w server
 		return false, true, false
 	case dnssec.ValidationBogus:
 		h.logger.Warnf("DNSSEC validation failed (bogus) for %s", qname)
-		if h.config.DNSSEC.Enabled {
+		if live.config.DNSSEC.Enabled {
 			// RFC 4035 §3.2.2: a CD=1 client validates itself and SHOULD
 			// get the data our policy rejects; it stays out of the cache (F662).
 			if r.Header.Flags.CD {
@@ -294,7 +289,7 @@ func (h *integratedHandler) validateDNSSECResponse(ctx context.Context, w server
 		h.logger.Debugf("DNSSEC insecure zone for %s", qname)
 	case dnssec.ValidationIndeterminate:
 		h.logger.Debugf("DNSSEC indeterminate for %s", qname)
-		if h.config.DNSSEC.Enabled {
+		if live.config.DNSSEC.Enabled {
 			// RFC 4035 §3.2.2: a CD=1 client validates itself and SHOULD
 			// get the data our policy rejects; it stays out of the cache (F662).
 			if r.Header.Flags.CD {
@@ -320,7 +315,8 @@ func (h *integratedHandler) applyRPZResponsePolicy(w server.ResponseWriter, r *p
 // Returns true if RPZ triggered (caller should return); false to continue.
 // This consolidates the 3× duplicated RPZ response-check blocks in ServeDNS.
 func (h *integratedHandler) applyRPZResponsePolicyWithError(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, resp *protocol.Message, label string) (bool, error) {
-	if h.security.RPZEngine == nil {
+	live := h.live()
+	if live.security.RPZEngine == nil {
 		return false, nil
 	}
 	// QNAME triggers also match the CNAME targets the answer leads to,
@@ -328,7 +324,7 @@ func (h *integratedHandler) applyRPZResponsePolicyWithError(w server.ResponseWri
 	// listed name bypasses the policy (F664).
 	if q != nil {
 		for _, target := range extractCNAMETargets(resp, q.Name.String()) {
-			if rule := h.security.RPZEngine.QNAMEPolicy(target); rule != nil {
+			if rule := live.security.RPZEngine.QNAMEPolicy(target); rule != nil {
 				h.logger.Debugf("RPZ QNAME match on CNAME target %s for %s (policy: %s)", target, label, rule.PolicyName)
 				handled, err := h.applyRPZRuleWithError(w, r, q, rule)
 				if handled || err != nil {
@@ -339,7 +335,7 @@ func (h *integratedHandler) applyRPZResponsePolicyWithError(w server.ResponseWri
 	}
 	respIPs := extractResponseIPs(resp)
 	if len(respIPs) > 0 {
-		if rule := h.security.RPZEngine.ResponseIPPolicy(respIPs); rule != nil {
+		if rule := live.security.RPZEngine.ResponseIPPolicy(respIPs); rule != nil {
 			h.logger.Debugf("RPZ response IP match for %s (policy: %s)", label, rule.PolicyName)
 			handled, err := h.applyRPZRuleWithError(w, r, q, rule)
 			if handled || err != nil {
@@ -348,7 +344,7 @@ func (h *integratedHandler) applyRPZResponsePolicyWithError(w server.ResponseWri
 		}
 	}
 	for _, nsName := range extractNSNames(resp) {
-		if rule := h.security.RPZEngine.NSDNAMEPolicy(nsName); rule != nil {
+		if rule := live.security.RPZEngine.NSDNAMEPolicy(nsName); rule != nil {
 			h.logger.Debugf("RPZ NSDNAME match for %s (policy: %s)", nsName, rule.PolicyName)
 			handled, err := h.applyRPZRuleWithError(w, r, q, rule)
 			if handled || err != nil {
@@ -356,7 +352,7 @@ func (h *integratedHandler) applyRPZResponsePolicyWithError(w server.ResponseWri
 			}
 		}
 	}
-	if rule := h.security.RPZEngine.NSIPPolicy(extractNSAddresses(resp)); rule != nil {
+	if rule := live.security.RPZEngine.NSIPPolicy(extractNSAddresses(resp)); rule != nil {
 		h.logger.Debugf("RPZ NSIP match for %s (policy: %s)", label, rule.PolicyName)
 		return h.applyRPZRuleWithError(w, r, q, rule)
 	}
@@ -378,14 +374,15 @@ func (h *integratedHandler) checkRPZResponseIP(w server.ResponseWriter, r *proto
 }
 
 func (h *integratedHandler) checkRPZResponseIPWithError(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, resp *protocol.Message) (bool, error) {
-	if h.security.RPZEngine == nil {
+	live := h.live()
+	if live.security.RPZEngine == nil {
 		return false, nil
 	}
 	qname := "<nil>"
 	if q != nil && q.Name != nil {
 		qname = q.Name.String()
 	}
-	if rule := h.security.RPZEngine.ResponseIPPolicy(extractResponseIPs(resp)); rule != nil {
+	if rule := live.security.RPZEngine.ResponseIPPolicy(extractResponseIPs(resp)); rule != nil {
 		h.logger.Debugf("RPZ response IP match for %s (policy: %s)", qname, rule.PolicyName)
 		handled, err := h.applyRPZRuleWithError(w, r, q, rule)
 		if handled || err != nil {
@@ -393,7 +390,7 @@ func (h *integratedHandler) checkRPZResponseIPWithError(w server.ResponseWriter,
 		}
 	}
 	// Referral glue is nameserver data: NSIP, not rpz-ip (F652/F653).
-	if rule := h.security.RPZEngine.NSIPPolicy(extractNSAddresses(resp)); rule != nil {
+	if rule := live.security.RPZEngine.NSIPPolicy(extractNSAddresses(resp)); rule != nil {
 		h.logger.Debugf("RPZ NSIP match for %s (policy: %s)", qname, rule.PolicyName)
 		return h.applyRPZRuleWithError(w, r, q, rule)
 	}
@@ -850,7 +847,7 @@ func minimizeResponse(resp *protocol.Message) {
 // generated and returned with valid=true. If the client sent a server cookie that
 // fails validation, a fresh cookie option is returned with valid=false.
 // A malformed cookie option returns (nil, false).
-func (h *integratedHandler) processCookies(r *protocol.Message, clientIP net.IP) (cookieOptionData []byte, valid bool) {
+func (h *integratedHandler) processCookies(jar *dnscookie.CookieJar, r *protocol.Message, clientIP net.IP) (cookieOptionData []byte, valid bool) {
 	// Find the OPT record in the query
 	opt := r.GetOPT()
 	if opt == nil {
@@ -879,12 +876,12 @@ func (h *integratedHandler) processCookies(r *protocol.Message, clientIP net.IP)
 	}
 
 	// Generate a fresh server cookie for the response
-	serverCookie := h.cookieJar.GenerateServerCookie(cookie.ClientCookie, clientIP)
+	serverCookie := jar.GenerateServerCookie(cookie.ClientCookie, clientIP)
 	responseCookieData := dnscookie.PackCookieOption(cookie.ClientCookie, serverCookie)
 
 	// If the client sent a server cookie, validate it
 	if len(cookie.ServerCookie) > 0 {
-		if !h.cookieJar.ValidateServerCookie(cookie.ClientCookie, cookie.ServerCookie, clientIP) {
+		if !jar.ValidateServerCookie(cookie.ClientCookie, cookie.ServerCookie, clientIP) {
 			h.logger.Debugf("Invalid server cookie from %s", clientIP)
 			return responseCookieData, false
 		}
@@ -1353,7 +1350,8 @@ func (h *integratedHandler) dropStaleJournals(zones map[string]*zone.Zone) {
 // treats as bogus (F722). The map is replaced, never mutated, so readers holding
 // it are undisturbed; a signer that cannot be built is logged and skipped.
 func (h *integratedHandler) ensureZoneSigners() {
-	cfg := h.config
+	live := h.live()
+	cfg := live.config
 	if cfg == nil || h.zoneManager == nil || !cfg.DNSSEC.Signing.Enabled { // signing does not need validation (F755)
 		return
 	}
@@ -1500,14 +1498,14 @@ func (h *integratedHandler) applyReloadViews(plan *viewReloadPlan) {
 	// Before the swap, so a new view zone is signed from its first answer.
 	h.setSignedViewZones(plan.viewZones)
 	h.ensureZoneSigners()
-	h.runtimeMu.Lock()
-	defer h.runtimeMu.Unlock()
-	// A view zone whose file did not change keeps its cached answers.
-	for view, zones := range plan.viewZones {
-		for origin, vz := range zones {
-			vz.InheritCacheTag(h.viewZones[view][origin])
+	h.changeSettings(func() {
+		// A view zone whose file did not change keeps its cached answers.
+		for view, zones := range plan.viewZones {
+			for origin, vz := range zones {
+				vz.InheritCacheTag(h.viewZones[view][origin])
+			}
 		}
-	}
-	h.splitHorizon = plan.splitHorizon
-	h.viewZones = plan.viewZones
+		h.splitHorizon = plan.splitHorizon
+		h.viewZones = plan.viewZones
+	})
 }

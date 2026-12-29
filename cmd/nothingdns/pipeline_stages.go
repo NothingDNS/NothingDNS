@@ -38,6 +38,7 @@ func setupStage(h *integratedHandler) Stage {
 // validationStage checks for empty questions and validates IDNA.
 func validationStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
+		live := h.live()
 		if q.msg == nil {
 			h.logger.Debug("Nil DNS query")
 			sendError(q.currentWriter, nil, protocol.RcodeFormatError)
@@ -57,10 +58,10 @@ func validationStage(h *integratedHandler) Stage {
 
 		// RFC 5891: Validate IDNA (internationalized domain names) with the
 		// configured idna.* options (F621).
-		if h.idnaEnabled {
+		if live.idnaEnabled {
 			profile := idna.Profile{UseSTD3Rules: true, AllowUnassigned: true}
-			if h.config != nil {
-				profile = idnaProfileFromConfig(h.config.IDNA)
+			if live.config != nil {
+				profile = idnaProfileFromConfig(live.config.IDNA)
 			}
 			if _, err := profile.ToASCII(q.qname); err != nil {
 				h.logger.Debugf("IDNA validation failed for %s: %v", q.qname, err)
@@ -102,12 +103,13 @@ func metricsStage(h *integratedHandler) Stage {
 // aclStage checks the access control list.
 func aclStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
+		live := h.live()
 		clientIP := w.ClientInfo().IP()
 		// A nil (unknown) client IP is still evaluated: it matches no rule,
 		// so it is refused once any rule exists (fail closed, F427). Skipping
 		// the check let transports without a client address bypass the ACL.
-		if h.security.ACLChecker != nil {
-			allowed, redirect := h.security.ACLChecker.IsAllowed(clientIP, q.qtype)
+		if live.security.ACLChecker != nil {
+			allowed, redirect := live.security.ACLChecker.IsAllowed(clientIP, q.qtype)
 			if !allowed {
 				if redirect != "" {
 					h.logger.Infof("ACL redirect: %s %s from %s -> %s", q.qname, typeToString(q.qtype), clientIP, redirect)
@@ -131,7 +133,8 @@ func aclStage(h *integratedHandler) Stage {
 // skipped for it and names outside the zones are refused.
 func recursionPolicyStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		policy := h.security.RecursionPolicy
+		live := h.live()
+		policy := live.security.RecursionPolicy
 		if policy == nil {
 			return false, nil
 		}
@@ -159,10 +162,11 @@ func recursionRefusedStage(h *integratedHandler) Stage {
 // rpzClientStage checks RPZ client IP policy.
 func rpzClientStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
+		live := h.live()
 		clientIP := w.ClientInfo().IP()
-		if h.security.RPZEngine != nil && clientIP != nil {
-			if rule := h.security.RPZEngine.ClientIPPolicy(clientIP); rule != nil &&
-				!rpzQNAMEOutranks(h.security.RPZEngine, q.qname, rule) {
+		if live.security.RPZEngine != nil && clientIP != nil {
+			if rule := live.security.RPZEngine.ClientIPPolicy(clientIP); rule != nil &&
+				!rpzQNAMEOutranks(live.security.RPZEngine, q.qname, rule) {
 				// applyRPZRule returns false for PASSTHRU (whitelist) and writes
 				// no response — the query must then CONTINUE through the pipeline.
 				// The previous unconditional `return true` turned a client-IP
@@ -180,9 +184,10 @@ func rpzClientStage(h *integratedHandler) Stage {
 // rateLimitStage checks per-IP rate limits.
 func rateLimitStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
+		live := h.live()
 		clientIP := w.ClientInfo().IP()
-		if h.security.RateLimiter != nil && clientIP != nil {
-			if !h.security.RateLimiter.Allow(clientIP) {
+		if live.security.RateLimiter != nil && clientIP != nil {
+			if !live.security.RateLimiter.Allow(clientIP) {
 				h.logger.Debugf("RRL dropped: %s %s from %s", q.qname, typeToString(q.qtype), clientIP)
 				if h.metrics != nil {
 					h.metrics.RecordRateLimited()
@@ -327,7 +332,8 @@ func (h *integratedHandler) blockCNAMETarget(q *query, resp *protocol.Message) b
 // blockedCNAMETarget returns the blocked name resp's CNAME chain from qname
 // leads to, when blocklist CNAME inspection is on.
 func (h *integratedHandler) blockedCNAMETarget(qname string, resp *protocol.Message) (string, bool) {
-	bl := h.security.Blocklist
+	live := h.live()
+	bl := live.security.Blocklist
 	if bl == nil || resp == nil {
 		return "", false
 	}
@@ -337,7 +343,8 @@ func (h *integratedHandler) blockedCNAMETarget(qname string, resp *protocol.Mess
 // blocklistStage checks if the query domain is blocklisted.
 func blocklistStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.security.Blocklist != nil && h.security.Blocklist.IsBlocked(q.qname) {
+		live := h.live()
+		if live.security.Blocklist != nil && live.security.Blocklist.IsBlocked(q.qname) {
 			// Debug, not Info: blocked queries are a large fraction of traffic
 			// with ad/tracker blocklists active, so Info here floods the log at
 			// query rate. The block is still counted via RecordBlocklistBlock.
@@ -356,8 +363,9 @@ func blocklistStage(h *integratedHandler) Stage {
 // rpzQnameStage checks RPZ QNAME policy.
 func rpzQnameStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.security.RPZEngine != nil {
-			if rule := h.security.RPZEngine.QNAMEPolicy(q.qname); rule != nil {
+		live := h.live()
+		if live.security.RPZEngine != nil {
+			if rule := live.security.RPZEngine.QNAMEPolicy(q.qname); rule != nil {
 				handled, err := h.applyRPZRuleWithError(w, q.msg, q.q, rule)
 				if handled || err != nil {
 					return handled, err
@@ -420,18 +428,19 @@ func splitHorizonStage(h *integratedHandler) Stage {
 // viewFor returns the name and the zones of the split-horizon view of w's
 // client, or nil zones when the client is in no view. w may be nil.
 func (h *integratedHandler) viewFor(w server.ResponseWriter) (string, map[string]*zone.Zone) {
-	if h.splitHorizon == nil || w == nil {
+	live := h.live()
+	if live.splitHorizon == nil || w == nil {
 		return "", nil
 	}
 	clientIP := w.ClientInfo().IP()
 	if clientIP == nil {
 		return "", nil
 	}
-	view := h.splitHorizon.SelectView(clientIP)
+	view := live.splitHorizon.SelectView(clientIP)
 	if view == nil {
 		return "", nil
 	}
-	return view.Name, h.viewZones[view.Name]
+	return view.Name, live.viewZones[view.Name]
 }
 
 // hostsParentOutsideView reports whether a zone outside the views is a parent of
@@ -589,7 +598,8 @@ func cnameStage(h *integratedHandler) Stage {
 // Returns REFUSED for names outside all local zones (no upstream leak).
 func authoritativeOnlyStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.config != nil && h.config.Resolution.AuthoritativeOnly {
+		live := h.live()
+		if live.config != nil && live.config.Resolution.AuthoritativeOnly {
 			sendErrorWithEDE(q.currentWriter, q.msg, protocol.RcodeRefused, protocol.EDENotAuthoritative, "authoritative-only server: name is outside all configured zones")
 			return true, nil
 		}
@@ -622,7 +632,8 @@ func iterativeResolveTimeout(cfg *config.Config) time.Duration {
 // resolverStage uses iterative recursive resolver if enabled.
 func resolverStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.resolver == nil {
+		live := h.live()
+		if live.resolver == nil {
 			return false, nil
 		}
 
@@ -633,9 +644,9 @@ func resolverStage(h *integratedHandler) Stage {
 		}
 		failKey := failureKey(q)
 		resp, err := func() (*protocol.Message, error) {
-			resolveCtx, cancel := context.WithTimeout(ctx, iterativeResolveTimeout(h.config))
+			resolveCtx, cancel := context.WithTimeout(ctx, iterativeResolveTimeout(live.config))
 			defer cancel()
-			return h.resolver.Resolve(resolveCtx, q.qname, q.qtype)
+			return live.resolver.Resolve(resolveCtx, q.qname, q.qtype)
 		}()
 		if err != nil {
 			h.failures.add(failKey)
@@ -675,7 +686,7 @@ func resolverStage(h *integratedHandler) Stage {
 		// Validate DNSSEC on recursively-resolved answers, exactly like the
 		// upstream path — recursion without validation would silently skip
 		// the validator for every query the resolver handles.
-		handled, dnssecValidated, dnssecBogus := h.validateDNSSECResponse(ctx, q.currentWriter, q.msg, q.qname, resp)
+		handled, dnssecValidated, dnssecBogus := h.validateDNSSECResponse(ctx, live, q.currentWriter, q.msg, q.qname, resp)
 		if handled {
 			h.failures.add(failKey) // validation failure (RFC 9520 §3.4)
 			return true, nil
@@ -789,7 +800,8 @@ func (h *integratedHandler) cachePipelineResponse(q *query, resp *protocol.Messa
 // This is the terminal stage when upstream is configured.
 func upstreamStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.upstream == nil && h.loadBalancer == nil {
+		live := h.live()
+		if live.upstream == nil && live.loadBalancer == nil {
 			return false, nil // fall through to noUpstreamStage
 		}
 		// RFC 9520: no outgoing query while a failure is cached (F750).
@@ -809,11 +821,11 @@ func upstreamStage(h *integratedHandler) Stage {
 		// validator rejects it as a stripped-signature downgrade. The copy
 		// keeps the client's own message (and its OPT, or lack of one)
 		// untouched for the downstream reply.
-		outMsg := forwardedQuery(q.msg, h.validator != nil)
-		if h.loadBalancer != nil {
-			resp, err = h.loadBalancer.Query(outMsg)
+		outMsg := forwardedQuery(q.msg, live.validator != nil)
+		if live.loadBalancer != nil {
+			resp, err = live.loadBalancer.Query(outMsg)
 		} else {
-			resp, err = h.upstream.Query(outMsg)
+			resp, err = live.upstream.Query(outMsg)
 		}
 		if err != nil {
 			q.msg.Header.ID = origID
@@ -871,11 +883,11 @@ func upstreamStage(h *integratedHandler) Stage {
 		// configured, only its Secure verdict may set it. The upstream's AD
 		// bit would otherwise reach the client — and the cache — even when
 		// the local validator found the answer Insecure.
-		if h.validator != nil {
+		if live.validator != nil {
 			resp.Header.Flags.AD = false
 		}
 
-		handled, dnssecValidated, dnssecBogus := h.validateDNSSECResponse(ctx, q.currentWriter, q.msg, q.qname, resp)
+		handled, dnssecValidated, dnssecBogus := h.validateDNSSECResponse(ctx, live, q.currentWriter, q.msg, q.qname, resp)
 		if handled {
 			h.failures.add(failKey) // validation failure (RFC 9520 §3.4)
 			return true, nil
@@ -896,7 +908,7 @@ func upstreamStage(h *integratedHandler) Stage {
 		h.cachePipelineResponse(q, resp, dnssecValidated, dnssecBogus)
 
 		// RRL check
-		if h.security.RRL != nil {
+		if live.security.RRL != nil {
 			clientIP := w.ClientInfo().IP()
 			if clientIP != nil {
 				qtype := uint16(0)
@@ -905,8 +917,8 @@ func upstreamStage(h *integratedHandler) Stage {
 				}
 				queryLen := q.msg.WireLength()
 				responseLen := resp.WireLength()
-				h.security.RRL.LogSuperlative(clientIP, qtype, resp.Header.Flags.RCODE, queryLen, responseLen)
-				if allowed, suppressed := h.security.RRL.Allow(clientIP, qtype, resp.Header.Flags.RCODE); !allowed {
+				live.security.RRL.LogSuperlative(clientIP, qtype, resp.Header.Flags.RCODE, queryLen, responseLen)
+				if allowed, suppressed := live.security.RRL.Allow(clientIP, qtype, resp.Header.Flags.RCODE); !allowed {
 					if suppressed {
 						h.sendRefused(q.currentWriter, q.msg)
 						return true, nil
@@ -1101,14 +1113,15 @@ func noUpstreamStage(h *integratedHandler) Stage {
 // Wraps the response writer to inject server cookies into every response.
 func cookieStage(h *integratedHandler) Stage {
 	return func(ctx context.Context, q *query, w server.ResponseWriter) (bool, error) {
-		if h.cookieJar == nil {
+		live := h.live()
+		if live.cookieJar == nil {
 			return false, nil
 		}
 		clientIP := w.ClientInfo().IP()
 		if clientIP == nil {
 			return false, nil
 		}
-		cookieData, valid := h.processCookies(q.msg, clientIP)
+		cookieData, valid := h.processCookies(live.cookieJar, q.msg, clientIP)
 		// An invalid server cookie is handled as a request with only a client
 		// cookie (RFC 7873 §5.2.4). Over TCP, TLS, HTTPS and QUIC the
 		// connection authenticates the client, so the request is answered

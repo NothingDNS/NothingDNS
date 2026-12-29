@@ -16,7 +16,8 @@ import (
 // Every path that answers from a zone must ask here before the zone's data,
 // also at the end of a CNAME chain (F962).
 func (h *integratedHandler) geoRecord(z *zone.Zone, name string, qtype uint16, client net.IP) *zone.Record {
-	geo := h.security.GeoEngine
+	live := h.live()
+	geo := live.security.GeoEngine
 	if geo == nil || client == nil {
 		return nil
 	}

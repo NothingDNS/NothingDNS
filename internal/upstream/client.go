@@ -733,8 +733,10 @@ func (c *Client) queryTCPBuf(server *Server, msg *protocol.Message, buf []byte) 
 	var tc *tcpConn
 	if hasPool {
 		tc, err = pool.get()
-	} else {
-		// Fallback: direct connection
+	}
+	// Without a pool, or when the client was closed (a reload replaced it)
+	// while this query was in progress: a connection for this query only.
+	if !hasPool || errors.Is(err, net.ErrClosed) {
 		var conn net.Conn
 		conn, err = net.DialTimeout("tcp", server.Address, server.Timeout)
 		if err == nil {

@@ -43,7 +43,8 @@ func (c *dns64CaptureWriter) MaxSize() int                   { return c.inner.Ma
 // to a AAAA query whose answer from the zone holds no usable AAAA. view is as
 // for handleAuthoritative.
 func (h *integratedHandler) serveAuthoritative(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, q *query) bool {
-	if h.security.DNS64Synth == nil || q.qtype != protocol.TypeAAAA || q.msg.Header.Flags.CD {
+	live := h.live()
+	if live.security.DNS64Synth == nil || q.qtype != protocol.TypeAAAA || q.msg.Header.Flags.CD {
 		// RFC 6147 §5.5: a CD=1 client validates itself and gets the real answer.
 		return h.handleAuthoritative(z, view, w, q.msg, q.q, q.qname, &q.cacheHit)
 	}
@@ -77,7 +78,8 @@ func (h *integratedHandler) serveAuthoritative(z *zone.Zone, view map[string]*zo
 // the synthesized answer keeps the chain (RFC 6147 §5.3.1). handled reports
 // that RPZ answered the A query instead, as on the forwarding path.
 func (h *integratedHandler) synthesizeChainDNS64(w server.ResponseWriter, q *query, vzMap map[string]*zone.Zone, chain cnameChainResult, resp *protocol.Message, sign bool) (synth *protocol.Message, handled bool, err error) {
-	synthesizer := h.security.DNS64Synth
+	live := h.live()
+	synthesizer := live.security.DNS64Synth
 	if synthesizer == nil || q.qtype != protocol.TypeAAAA || q.msg.Header.Flags.CD {
 		return nil, false, nil
 	}
@@ -136,7 +138,8 @@ func capSynthesizedTTL(synth, negative *protocol.Message) {
 // handled reports that an RPZ rule triggered by the A answer has answered the
 // query instead, as on the forwarding path (F879).
 func (h *integratedHandler) synthesizeLocalDNS64(z *zone.Zone, view map[string]*zone.Zone, w server.ResponseWriter, q *query, resp *protocol.Message) (synth *protocol.Message, handled bool) {
-	synthesizer := h.security.DNS64Synth
+	live := h.live()
+	synthesizer := live.security.DNS64Synth
 	// RFC 6147 §5.1.4: excluded AAAA records are unusable for the client.
 	synthesizer.FilterExcludedAAAA(q.q, resp)
 	if resp.Header.Flags.RCODE != protocol.RcodeSuccess || !synthesizer.ShouldSynthesize(q.q, resp) {

@@ -2758,7 +2758,7 @@ func TestProcessCookies_NoOPT(t *testing.T) {
 	h.cookieJar = jar
 
 	msg := newTestQuery(t, "example.com.", protocol.TypeA)
-	data, valid := h.processCookies(msg, net.ParseIP("10.0.0.1"))
+	data, valid := h.processCookies(h.cookieJar, msg, net.ParseIP("10.0.0.1"))
 	if data != nil {
 		t.Error("expected nil cookie data when no OPT")
 	}
@@ -2777,7 +2777,7 @@ func TestProcessCookies_NoCookieOption(t *testing.T) {
 
 	msg := newTestQuery(t, "example.com.", protocol.TypeA)
 	msg.SetEDNS0(4096, false)
-	data, valid := h.processCookies(msg, net.ParseIP("10.0.0.1"))
+	data, valid := h.processCookies(h.cookieJar, msg, net.ParseIP("10.0.0.1"))
 	if data != nil {
 		t.Error("expected nil cookie data when no cookie option")
 	}
@@ -2795,7 +2795,7 @@ func TestProcessCookies_TypedNilOPTData(t *testing.T) {
 		Data:  (*protocol.RDataOPT)(nil),
 	})
 
-	data, valid := h.processCookies(msg, net.ParseIP("10.0.0.1"))
+	data, valid := h.processCookies(h.cookieJar, msg, net.ParseIP("10.0.0.1"))
 	if data != nil {
 		t.Error("expected nil cookie data for typed-nil OPT data")
 	}
@@ -2819,7 +2819,7 @@ func TestProcessCookies_MalformedCookie(t *testing.T) {
 		optData.AddOption(protocol.OptionCodeCookie, []byte("short"))
 	}
 	// A malformed option gets FORMERR without a cookie (RFC 7873 §5.2.2, F641).
-	data, valid := h.processCookies(msg, net.ParseIP("10.0.0.1"))
+	data, valid := h.processCookies(h.cookieJar, msg, net.ParseIP("10.0.0.1"))
 	if data != nil {
 		t.Errorf("expected no cookie data for malformed cookie, got %x", data)
 	}
@@ -3905,7 +3905,7 @@ func TestProcessCookies_ValidCookie(t *testing.T) {
 		optData.AddOption(protocol.OptionCodeCookie, cookieData)
 	}
 
-	data, valid := h.processCookies(msg, clientIP)
+	data, valid := h.processCookies(h.cookieJar, msg, clientIP)
 	if data == nil {
 		t.Fatal("expected cookie data")
 	}
@@ -4527,7 +4527,7 @@ func TestProcessCookies_ValidServerCookie(t *testing.T) {
 		optData.AddOption(protocol.OptionCodeCookie, cookieData)
 	}
 
-	data, valid := h.processCookies(msg, clientIP)
+	data, valid := h.processCookies(h.cookieJar, msg, clientIP)
 	if data == nil {
 		t.Fatal("expected cookie data")
 	}
@@ -6345,7 +6345,7 @@ func TestProcessCookies_InvalidServerCookie(t *testing.T) {
 			Data: optData,
 		})
 	}
-	cookieData, valid := h.processCookies(msg, net.ParseIP("10.0.0.1"))
+	cookieData, valid := h.processCookies(h.cookieJar, msg, net.ParseIP("10.0.0.1"))
 	if valid {
 		t.Error("expected invalid cookie")
 	}

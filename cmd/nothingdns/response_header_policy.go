@@ -265,15 +265,23 @@ func newHeaderPolicyWriter(h *integratedHandler, w server.ResponseWriter, req *p
 // recursionAvailable reports whether the handler has any path that will
 // answer a name it is not authoritative for.
 func recursionAvailable(h *integratedHandler) bool {
-	if h == nil || h.config == nil {
+	if h == nil {
 		return true
 	}
-	if h.config.Resolution.AuthoritativeOnly {
+	live := h.live()
+	if live.config == nil {
+		return true
+	}
+	if live.config.Resolution.AuthoritativeOnly {
 		return false
 	}
-	return h.resolver != nil || h.upstream != nil || h.loadBalancer != nil
+	return live.resolver != nil || live.upstream != nil || live.loadBalancer != nil
 }
 
 func recursionEnabled(h *integratedHandler) bool {
-	return h == nil || h.config == nil || !h.config.Resolution.AuthoritativeOnly
+	if h == nil {
+		return true
+	}
+	cfg := h.live().config
+	return cfg == nil || !cfg.Resolution.AuthoritativeOnly
 }

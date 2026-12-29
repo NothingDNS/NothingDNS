@@ -2,9 +2,12 @@ package upstream
 
 import (
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/nothingdns/nothingdns/internal/protocol"
 )
 
 // ============================================================================
@@ -225,4 +228,51 @@ func TestNewTCPConnPoolDefaults(t *testing.T) {
 	if pool2.maxIdle != 3 || pool2.maxTotal != 9 || pool2.idleTimeout != 5*time.Second || pool2.dialTimeout != time.Second {
 		t.Errorf("explicit values not preserved: %+v", pool2)
 	}
+}
+
+// F1031: a query in progress when a reload closes the client can still repeat
+// over TCP; it opens a connection of its own.
+func TestQueryTCPAfterClose(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var head [2]byte
+			if _, err := io.ReadFull(conn, head[:]); err == nil {
+				body := make([]byte, int(head[0])<<8|int(head[1]))
+				if _, err := io.ReadFull(conn, body); err == nil {
+					body[2] |= 0x80 // QR
+					_, _ = conn.Write(append(head[:], body...))
+				}
+			}
+			_, _ = io.Copy(io.Discard, conn) // until the client closes it
+			conn.Close()
+		}
+	}()
+	c, err := NewClient(Config{Servers: []string{ln.Addr().String()}, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(when string) {
+		t.Helper()
+		q, err := protocol.NewQuery(7, "www.example.", protocol.TypeA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.queryTCP(c.servers[0], q); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
+	ask("before Close")
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ask("after Close")
 }

@@ -304,22 +304,21 @@ func applyUpstreamComponents(plan *upstreamReloadPlan, current *UpstreamManager,
 	}
 	if handler != nil {
 		plan.upstreamManager.CountQueries(handler.metrics)
-		handler.runtimeMu.Lock()
-		handler.upstream = plan.upstreamManager.Client
-		handler.loadBalancer = plan.upstreamManager.LoadBalancer
-		handler.validator = plan.dnssecManager.Validator
-		// Swap in the iterative resolver rebuilt from the reloaded
-		// resolution.* / dnssec.enabled settings (F617): nil turns
-		// iterative resolution off. Requests hold runtimeMu.RLock for
-		// their whole lifetime, so in-flight queries finish on the old
-		// resolver and every later one uses the new one. The fresh
-		// validator's adapter starts without an iterative fetch path, so
-		// it is wired to whichever resolver is now live.
-		if plan.replaceIterative {
-			handler.resolver = plan.iterative
-		}
-		plan.dnssecFetch.SetIterative(handler.resolver)
-		handler.runtimeMu.Unlock()
+		handler.changeSettings(func() {
+			handler.upstream = plan.upstreamManager.Client
+			handler.loadBalancer = plan.upstreamManager.LoadBalancer
+			handler.validator = plan.dnssecManager.Validator
+			// Swap in the iterative resolver rebuilt from the reloaded
+			// resolution.* / dnssec.enabled settings (F617): nil turns
+			// iterative resolution off. In-flight queries finish on the old
+			// resolver and every later one uses the new one. The fresh
+			// validator's adapter starts without an iterative fetch path, so
+			// it is wired to whichever resolver is now live.
+			if plan.replaceIterative {
+				handler.resolver = plan.iterative
+			}
+			plan.dnssecFetch.SetIterative(handler.resolver)
+		})
 	}
 	if apiServer != nil {
 		apiServer.
@@ -363,16 +362,16 @@ func reloadSecurityComponents(cfg *config.Config, current *SecurityManager, hand
 	}
 	result := next.Result()
 	if handler != nil {
-		handler.runtimeMu.Lock()
-		handler.security.Blocklist = result.Blocklist
-		handler.security.RPZEngine = result.RPZEngine
-		handler.security.GeoEngine = result.GeoEngine
-		handler.security.DNS64Synth = result.DNS64Synth
-		handler.security.ACLChecker = result.ACLChecker
-		handler.security.RecursionPolicy = result.RecursionPolicy
-		handler.security.RateLimiter = result.RateLimiter
-		handler.security.RRL = result.RRL
-		handler.runtimeMu.Unlock()
+		handler.changeSettings(func() {
+			handler.security.Blocklist = result.Blocklist
+			handler.security.RPZEngine = result.RPZEngine
+			handler.security.GeoEngine = result.GeoEngine
+			handler.security.DNS64Synth = result.DNS64Synth
+			handler.security.ACLChecker = result.ACLChecker
+			handler.security.RecursionPolicy = result.RecursionPolicy
+			handler.security.RateLimiter = result.RateLimiter
+			handler.security.RRL = result.RRL
+		})
 	}
 	if apiServer != nil {
 		apiServer.
@@ -424,12 +423,12 @@ func storeLoadedConfig(newCfg *config.Config, cfgMu *sync.RWMutex, cfgRef **conf
 func commitLoadedConfig(newCfg *config.Config, cfgMu *sync.RWMutex, cfgRef **config.Config, handler *integratedHandler) {
 	storeLoadedConfig(newCfg, cfgMu, cfgRef)
 	if handler != nil {
-		handler.runtimeMu.Lock()
-		handler.config = newCfg
-		// idna.enabled; the IDNA profile options are read per request from
-		// handler.config (F620/F621).
-		handler.idnaEnabled = newCfg.IDNA.Enabled
-		handler.runtimeMu.Unlock()
+		handler.changeSettings(func() {
+			handler.config = newCfg
+			// idna.enabled; the IDNA profile options are read per request from
+			// handler.config (F620/F621).
+			handler.idnaEnabled = newCfg.IDNA.Enabled
+		})
 	}
 }
 
@@ -546,6 +545,12 @@ func run() error {
 // callers should use run() which seeds the context with context.Background().
 func runWithContext(ctx context.Context, cfg *config.Config) error {
 	var cfgMu sync.RWMutex
+
+	// A SIGHUP that arrives before the server is ready is carried out once it
+	// is; unhandled, the signal ends the process (F1033).
+	earlyReload := make(chan os.Signal, 1)
+	signal.Notify(earlyReload, syscall.SIGHUP)
+	defer signal.Stop(earlyReload)
 
 	// Initialize logger
 	level := logLevelFromString(cfg.Logging.Level)
@@ -1066,23 +1071,25 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 			// being challenged. handler.config is the same *Config the API
 			// mutates through its config getter; set both so a reload that
 			// only swaps unrelated sections keeps the toggle.
-			handler.runtimeMu.Lock()
-			defer handler.runtimeMu.Unlock()
-			switch {
-			case enabled && handler.cookieJar == nil:
-				rotation := parseDurationOrDefault(handler.config.Cookie.SecretRotation, 1*time.Hour)
-				jar, err := dnscookie.NewCookieJar(rotation)
-				if err != nil {
-					return fmt.Errorf("initializing DNS cookie jar: %w", err)
+			var err error
+			handler.changeSettings(func() {
+				switch {
+				case enabled && handler.cookieJar == nil:
+					rotation := parseDurationOrDefault(handler.config.Cookie.SecretRotation, 1*time.Hour)
+					jar, jarErr := dnscookie.NewCookieJar(rotation)
+					if jarErr != nil {
+						err = fmt.Errorf("initializing DNS cookie jar: %w", jarErr)
+						return
+					}
+					handler.cookieJar = jar
+					logger.Infof("DNS cookies enabled at runtime (secret rotation: %s)", rotation)
+				case !enabled && handler.cookieJar != nil:
+					handler.cookieJar = nil
+					logger.Info("DNS cookies disabled at runtime")
 				}
-				handler.cookieJar = jar
-				logger.Infof("DNS cookies enabled at runtime (secret rotation: %s)", rotation)
-			case !enabled && handler.cookieJar != nil:
-				handler.cookieJar = nil
-				logger.Info("DNS cookies disabled at runtime")
-			}
-			handler.config.Cookie.Enabled = enabled
-			return nil
+				handler.config.Cookie.Enabled = enabled
+			})
+			return err
 		})
 	reloadState.apiServer = apiServer // wire apiServer back into reload state
 	// Signers appear and disappear with runtime zones (F722); the API server
@@ -1120,6 +1127,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
+	handler.publish() // queries can arrive from here on
 	if err := apiServer.Start(); err != nil {
 		if httpConfig.Enabled {
 			return fmt.Errorf("starting API server: %w", err)
@@ -1156,6 +1164,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 	// the lifecycle overridable from tests (see main_test.go's
 	// installFakeSignalHandler). Default: real OS signals.
 	sigChan := setupSignalHandler()
+	signal.Stop(earlyReload)
 
 	// Capture proper goroutine baseline after all servers are running
 	apiServer.SetGoroutineBaseline()
@@ -1191,6 +1200,7 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 		var sig os.Signal
 		select {
 		case sig = <-sigChan:
+		case sig = <-earlyReload:
 		case <-ctxDone:
 			sig = syscall.SIGTERM
 		}

@@ -55,13 +55,9 @@ func (h *integratedHandler) prefetch(key string, qtype uint16) {
 }
 
 func (h *integratedHandler) prefetchEntry(key string, qtype uint16, expected *cache.Entry) {
+	live := h.live()
 	prefetchSlots <- struct{}{}
 	defer func() { <-prefetchSlots }()
-
-	// Hold the runtime read lock like a request does: a hot reload swaps the
-	// resolver/upstream under the write lock and then stops the old ones.
-	h.runtimeMu.RLock()
-	defer h.runtimeMu.RUnlock()
 
 	name, keyType := cache.ExtractQueryInfo(key)
 	if name == "" || keyType != qtype {
@@ -87,7 +83,7 @@ func (h *integratedHandler) prefetchEntry(key string, qtype uint16, expected *ca
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, iterativeResolveTimeout(h.config))
+	ctx, cancel := context.WithTimeout(ctx, iterativeResolveTimeout(live.config))
 	defer cancel()
 
 	query, err := protocol.NewQuery(upstream.RandomTXID(), name, qtype)
@@ -100,19 +96,19 @@ func (h *integratedHandler) prefetchEntry(key string, qtype uint16, expected *ca
 	var resp *protocol.Message
 	viaResolver := false
 	switch {
-	case h.resolver != nil:
+	case live.resolver != nil:
 		viaResolver = true
-		resp, err = h.resolver.Resolve(ctx, name, qtype)
-	case h.loadBalancer != nil || h.upstream != nil:
+		resp, err = live.resolver.Resolve(ctx, name, qtype)
+	case live.loadBalancer != nil || live.upstream != nil:
 		// Ask as the client miss behind this entry asked (forwardedQuery): a
 		// "|1" entry holds the RRSIGs a DO=1 client gets (RFC 4035 §3.2.1),
 		// so its refresh must request them too, validator or not — a DO=0
 		// refresh would replace the signed entry with an unsigned one (F891).
-		out := forwardedQuery(query, h.validator != nil || doBit)
-		if h.loadBalancer != nil {
-			resp, err = h.loadBalancer.QueryContext(ctx, out)
+		out := forwardedQuery(query, live.validator != nil || doBit)
+		if live.loadBalancer != nil {
+			resp, err = live.loadBalancer.QueryContext(ctx, out)
 		} else {
-			resp, err = h.upstream.QueryContext(ctx, out)
+			resp, err = live.upstream.QueryContext(ctx, out)
 		}
 	default:
 		return
@@ -132,7 +128,7 @@ func (h *integratedHandler) prefetchEntry(key string, qtype uint16, expected *ca
 		if resp.Header.ID != query.Header.ID || !upstreamResponseMatchesQuestion(resp, question) {
 			return
 		}
-		if h.validator != nil {
+		if live.validator != nil {
 			resp.Header.Flags.AD = false
 		}
 	}
@@ -142,13 +138,13 @@ func (h *integratedHandler) prefetchEntry(key string, qtype uint16, expected *ca
 		return
 	}
 
-	if h.validator != nil {
-		result, _ := h.validator.ValidateResponse(ctx, resp, name)
+	if live.validator != nil {
+		result, _ := live.validator.ValidateResponse(ctx, resp, name)
 		switch result {
 		case dnssec.ValidationSecure:
 			resp.Header.Flags.AD = true
 		case dnssec.ValidationBogus, dnssec.ValidationIndeterminate:
-			if h.config != nil && h.config.DNSSEC.Enabled {
+			if live.config != nil && live.config.DNSSEC.Enabled {
 				return // a client query would have been answered SERVFAIL
 			}
 		}

@@ -1318,7 +1318,9 @@ SIGHUP (or `POST /api/v1/config/reload`) re-reads the config file through the
 same code path (`cmd/nothingdns/reload.go`). Every new component is prepared
 first; a config that fails to parse or validate, an unreadable zone file or
 an unparsable TSIG key aborts the reload and leaves the running state
-untouched. Queries are not interrupted.
+untouched. Queries are not interrupted: a query in progress finishes with the
+components it started with, and neither waits for the reload nor holds it up.
+A SIGHUP that arrives during start-up is carried out when the server is ready.
 
 | Applied by SIGHUP | Restart required |
 |---|---|

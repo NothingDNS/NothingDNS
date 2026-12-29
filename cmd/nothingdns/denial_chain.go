@@ -444,6 +444,7 @@ func (c *denialChain) nsec3Denial(qname string, kind denialKind) []string {
 // denialChainFor snapshots z with the server's apex extras and the
 // configured denial mode.
 func (h *integratedHandler) denialChainFor(z *zone.Zone) *denialChain {
+	live := h.live()
 	var apexExtra []uint16
 	if signer := h.signerOf(z); signer != nil && len(signer.GetKeys()) > 0 {
 		apexExtra = append(apexExtra, protocol.TypeDNSKEY) // step 1b serves it
@@ -459,7 +460,7 @@ func (h *integratedHandler) denialChainFor(z *zone.Zone) *denialChain {
 	key := z.Origin + "|" + fmt.Sprint(apexExtra)
 	// F742: GeoDNS names are nodes of the zone; a reload replaces the
 	// engine and a rule change bumps its version.
-	geo := h.security.GeoEngine
+	geo := live.security.GeoEngine
 	if geo != nil {
 		key += fmt.Sprintf("|geo%p/%d", geo, geo.Version())
 	}
@@ -526,10 +527,11 @@ type denialChainEntry struct {
 
 // nsec3ParamsFor returns the configured NSEC3 parameters, or nil for NSEC.
 func (h *integratedHandler) nsec3ParamsFor() *nsec3Params {
-	if h.config == nil || h.config.DNSSEC.Signing.NSEC3 == nil {
+	live := h.live()
+	if live.config == nil || live.config.DNSSEC.Signing.NSEC3 == nil {
 		return nil
 	}
-	cfg := h.config.DNSSEC.Signing.NSEC3
+	cfg := live.config.DNSSEC.Signing.NSEC3
 	p := &nsec3Params{iterations: cfg.Iterations, optOut: cfg.OptOut}
 	if cfg.Salt != "" && cfg.Salt != "-" {
 		salt, err := hex.DecodeString(cfg.Salt)

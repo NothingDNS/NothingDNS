@@ -225,7 +225,8 @@ func (h *integratedHandler) handleAuthoritative(z *zone.Zone, view map[string]*z
 // geoNameAtOrBelow reports whether a GeoDNS rule answers for qname or a name
 // below it (F742).
 func (h *integratedHandler) geoNameAtOrBelow(qname string) bool {
-	return h.security.GeoEngine != nil && h.security.GeoEngine.HasNameAtOrBelow(qname)
+	live := h.live()
+	return live.security.GeoEngine != nil && live.security.GeoEngine.HasNameAtOrBelow(qname)
 }
 
 // answerWildcardCNAME synthesizes the CNAME owned by the wildcard that covers
@@ -790,6 +791,7 @@ func (h *integratedHandler) resolveCNAMETarget(w server.ResponseWriter, r *proto
 // resolveExternalCNAMETarget resolves a chain target no local zone is
 // authoritative for, from the cache or upstream (recursion permitting).
 func (h *integratedHandler) resolveExternalCNAMETarget(w server.ResponseWriter, r *protocol.Message, targetName string, qtype uint16) []*protocol.ResourceRecord {
+	live := h.live()
 	// Out-of-zone targets need the cache or upstream, i.e. recursion; a
 	// client without recursion rights gets only the in-zone part.
 	if !recursionAllowedFor(w) {
@@ -820,10 +822,10 @@ func (h *integratedHandler) resolveExternalCNAMETarget(w server.ResponseWriter, 
 	// than being resolved via upstream — that prevents a local CNAME (which
 	// any zone writer can set) from being used to weaponise this server as
 	// a query proxy against arbitrary external services.
-	if h.config != nil && h.config.Resolution.AuthoritativeOnly {
+	if live.config != nil && live.config.Resolution.AuthoritativeOnly {
 		return nil
 	}
-	if h.resolver != nil || h.upstream != nil || h.loadBalancer != nil {
+	if live.resolver != nil || live.upstream != nil || live.loadBalancer != nil {
 		if !h.lookups.begin() {
 			return nil
 		}
@@ -851,18 +853,18 @@ func (h *integratedHandler) resolveExternalCNAMETarget(w server.ResponseWriter, 
 		// answer was served and cached under the target's own key unchecked,
 		// so a forged answer for a signed name bypassed validation (F656).
 		outQuery := upstreamQuery
-		if h.validator != nil {
+		if live.validator != nil {
 			outQuery = withDOBit(upstreamQuery)
 		}
 		var resp *protocol.Message
 		switch {
-		case h.resolver != nil:
+		case live.resolver != nil:
 			// As the pipeline resolves (resolverStage before upstreamStage)
 			// and as DNS64 does (F658): with only the iterative resolver an
 			// outside target was never chased, so an alias answered RA=1
 			// with a bare CNAME unless the target was already cached (F889).
-			ctx, cancel := context.WithTimeout(context.Background(), iterativeResolveTimeout(h.config))
-			resp, err = h.resolver.Resolve(ctx, targetName, qtype)
+			ctx, cancel := context.WithTimeout(context.Background(), iterativeResolveTimeout(live.config))
+			resp, err = live.resolver.Resolve(ctx, targetName, qtype)
 			cancel()
 			if err == nil && resp == nil {
 				err = errors.New("no response")
@@ -872,10 +874,10 @@ func (h *integratedHandler) resolveExternalCNAMETarget(w server.ResponseWriter, 
 				// The authority's AA is not this server's claim (F659).
 				resp.Header.Flags.AA = false
 			}
-		case h.loadBalancer != nil:
-			resp, err = h.loadBalancer.Query(outQuery)
+		case live.loadBalancer != nil:
+			resp, err = live.loadBalancer.Query(outQuery)
 		default:
-			resp, err = h.upstream.Query(outQuery)
+			resp, err = live.upstream.Query(outQuery)
 		}
 		if err != nil {
 			h.logger.Warnf("CNAME target query failed for %s: %v", targetName, err)
@@ -886,13 +888,13 @@ func (h *integratedHandler) resolveExternalCNAMETarget(w server.ResponseWriter, 
 		// from the pool, eventually starving upstream queries and forcing extra
 		// allocations under load.
 		defer resp.Release()
-		if h.validator != nil {
+		if live.validator != nil {
 			resp.Header.Flags.AD = false
-			result, valErr := h.validator.ValidateResponse(context.Background(), resp, targetName)
+			result, valErr := live.validator.ValidateResponse(context.Background(), resp, targetName)
 			if valErr != nil {
 				h.logger.Warnf("DNSSEC validation error for CNAME target %s: %v", targetName, valErr)
 			}
-			if h.config.DNSSEC.Enabled && (result == dnssec.ValidationBogus || result == dnssec.ValidationIndeterminate) {
+			if live.config.DNSSEC.Enabled && (result == dnssec.ValidationBogus || result == dnssec.ValidationIndeterminate) {
 				h.logger.Warnf("DNSSEC validation failed for CNAME target %s", targetName)
 				return nil
 			}
