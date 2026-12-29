@@ -178,8 +178,10 @@ func TestLateServerIsPassedOver(t *testing.T) {
 			asked.mu.Lock()
 			n := asked.n[bad]
 			asked.mu.Unlock()
-			if n != 1 {
-				t.Errorf("20 queries asked the silent server %d times, want 1", n)
+			// The second query may start just before the server is marked late:
+			// the mark and the answer to the first come from separate timers.
+			if n < 1 || n > 2 {
+				t.Errorf("20 queries asked the silent server %d times, want 1 or 2", n)
 			}
 			for deadline := time.Now().Add(20 * time.Second); u.late.isLate(); time.Sleep(10 * time.Millisecond) {
 				if time.Now().After(deadline) {
