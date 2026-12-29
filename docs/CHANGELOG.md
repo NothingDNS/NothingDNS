@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **HTTP requests that took longer than 10 seconds got a broken connection instead of their response.** With the default settings this happened to DoH clients whenever the only upstream server was silent (they now get SERVFAIL), and to a configuration reload with very large zones, which was applied all the same. The export of a large zone over a slow connection was cut off after 10 seconds. The 10 seconds now apply to each 64 KiB of a response, not to the whole request.
 - **Zone transfers over XoT were cut off after 60 seconds**, so that a large zone never reached a secondary behind a slow connection. The limit now applies to each message.
 - **A shutdown or a reload waited for a health check in progress when an upstream server did not answer**: up to 10 seconds, or longer with a larger `resolution.timeout`.
+- **DNS over QUIC: a query that gets no answer, for example because of an RPZ rule with the action `DROP`, looked like an answered one**: the server ended the stream normally but empty. To a client that is a protocol error for which RFC 9250 has it close the connection, with all its other queries. The server now resets that one stream (`DOQ_INTERNAL_ERROR`).
+- **DNS over QUIC: an answer that took 30 seconds or more to find was not sent**, for example SERVFAIL for a silent upstream server with `resolution.timeout: 15s`. The limit of 30 seconds now applies to the sending only.
+- **DNS over QUIC: one query waiting for an upstream server delayed a shutdown**, by about 9 seconds with the default settings and longer with a larger `resolution.timeout`, possibly beyond the point at which Docker or systemd kills the server.
+- **DNS over QUIC: a message without a question got no answer.** It gets FORMERR now, as over the other transports.
+
+### Added
+
+- **Zone transfers over DNS over QUIC** (RFC 9250 §5.7): AXFR and IXFR requests were refused there. The rules are those for TCP: `transfer.allow_list` and TSIG.
 
 ### Changed
 

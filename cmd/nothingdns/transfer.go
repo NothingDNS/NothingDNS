@@ -22,8 +22,8 @@ import (
 )
 
 // handleAXFR handles zone transfer (AXFR) requests.
-// AXFR must use a stream transport: plain TCP (RFC 5936 §4.1) or DNS over
-// TLS, which carries zone transfers over TLS per RFC 9103.
+// AXFR must use a stream transport: plain TCP (RFC 5936 §4.1), DNS over TLS
+// (RFC 9103) or DNS over QUIC (RFC 9250 §5.7).
 func (h *integratedHandler) handleAXFR(w server.ResponseWriter, r *protocol.Message, q *protocol.Question, reqID string) {
 	clientInfo := w.ClientInfo()
 
@@ -227,9 +227,11 @@ func (h *integratedHandler) handleIXFR(w server.ResponseWriter, r *protocol.Mess
 // isZoneTransferStreamProtocol reports whether the request transport can carry
 // the multi-message AXFR/IXFR response. The TLS server identifies DNS-over-TLS
 // clients as "dot"; rejecting everything except the literal "tcp" made the
-// RFC 9103 path fail before transfer ACL and TSIG checks ran.
+// RFC 9103 path fail before transfer ACL and TSIG checks ran. DNS over QUIC
+// ("quic") has a stream per query, and servers must offer transfers there
+// (RFC 9250 §5.7, F1054).
 func isZoneTransferStreamProtocol(protocolName string) bool {
-	return protocolName == "tcp" || protocolName == "dot"
+	return protocolName == "tcp" || protocolName == "dot" || protocolName == "quic"
 }
 
 // zoneSignerFor returns the online signer of the zone named origin, or nil.

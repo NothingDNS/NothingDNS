@@ -54,6 +54,7 @@ const (
 // DoQ application error codes (RFC 9250 §4.3, §8.4).
 const (
 	doqNoError       quic.ApplicationErrorCode = 0x0
+	doqInternalError quic.StreamErrorCode      = 0x1
 	doqExcessiveLoad quic.ApplicationErrorCode = 0x4
 )
 
@@ -113,8 +114,11 @@ func (fn DoQHandlerFunc) ServeDoQ(stream *Stream, query []byte) {
 
 // Stream wraps a quic-go stream for the DoQ handler interface.
 type Stream struct {
-	stream     *quic.Stream
-	remoteAddr net.Addr
+	stream       *quic.Stream
+	remoteAddr   net.Addr
+	writeTimeout time.Duration // for each Write
+	answered     bool          // something was written
+	writeFailed  bool
 }
 
 // RemoteAddr returns the client's network address (the QUIC connection's
@@ -130,9 +134,21 @@ func (s *Stream) Read(p []byte) (int, error) {
 	return s.stream.Read(p)
 }
 
-// Write writes data to the stream.
+// Write writes data to the stream. Each call has its own time limit: one for
+// the whole stream would include the time the handler takes to find the answer
+// (F1051).
 func (s *Stream) Write(p []byte) (int, error) {
-	return s.stream.Write(p)
+	if err := s.stream.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+		s.writeFailed = true
+		return 0, err
+	}
+	n, err := s.stream.Write(p)
+	if err != nil {
+		s.writeFailed = true
+	} else {
+		s.answered = true
+	}
+	return n, err
 }
 
 // Close closes the stream (sends FIN).
@@ -200,6 +216,8 @@ type DoQServer struct {
 	conns         map[*quic.Conn]struct{}
 	activeConnsMu sync.Mutex
 
+	writeTimeout time.Duration // for each write on a stream
+
 	// Per-IP connection counting
 	ipConns   map[string]int
 	ipConnsMu sync.Mutex
@@ -230,14 +248,15 @@ func NewDoQServerWithConfig(addr string, handler DoQHandler, tlsConfig *tls.Conf
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &DoQServer{
-		addr:      addr,
-		handler:   handler,
-		tlsConfig: tlsConfig,
-		config:    config,
-		ipConns:   make(map[string]int),
-		conns:     make(map[*quic.Conn]struct{}),
-		ctx:       ctx,
-		cancel:    cancel,
+		addr:         addr,
+		handler:      handler,
+		tlsConfig:    tlsConfig,
+		config:       config,
+		writeTimeout: DoQStreamIdleTimeout,
+		ipConns:      make(map[string]int),
+		conns:        make(map[*quic.Conn]struct{}),
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 }
 
@@ -430,14 +449,15 @@ func (s *DoQServer) handleConnection(conn *quic.Conn, ip string) {
 			return
 		}
 
-		s.wg.Add(1)
+		// Not in s.wg: Stop closes the connections, so nobody gets the
+		// answers a handler is still waiting for, and waiting for them delayed
+		// the shutdown by up to twice resolution.timeout (F1053).
 		go s.handleStream(conn, stream)
 	}
 }
 
 // handleStream processes a single DNS query stream.
 func (s *DoQServer) handleStream(conn *quic.Conn, stream *quic.Stream) {
-	defer s.wg.Done()
 	// DOQ_NO_ERROR (0x0) per RFC 9250 §4.3. Cancels are cleanup for error/
 	// panic paths; after a clean response + stream.Close() only the receive
 	// side is let go of (see the end of this function).
@@ -445,6 +465,7 @@ func (s *DoQServer) handleStream(conn *quic.Conn, stream *quic.Stream) {
 	defer func() {
 		if r := recover(); r != nil {
 			atomic.AddUint64(&s.errors, 1)
+			stream.CancelWrite(doqInternalError)
 		}
 		if !streamDone {
 			stream.CancelRead(0x00) // STOP_SENDING
@@ -452,7 +473,7 @@ func (s *DoQServer) handleStream(conn *quic.Conn, stream *quic.Stream) {
 		}
 	}()
 
-	wrappedStream := &Stream{stream: stream, remoteAddr: conn.RemoteAddr()}
+	wrappedStream := &Stream{stream: stream, remoteAddr: conn.RemoteAddr(), writeTimeout: s.writeTimeout}
 
 	// Set stream deadline to prevent slow clients from holding resources.
 	if err := stream.SetReadDeadline(time.Now().Add(DoQStreamIdleTimeout)); err != nil {
@@ -490,22 +511,21 @@ func (s *DoQServer) handleStream(conn *quic.Conn, stream *quic.Stream) {
 
 	atomic.AddUint64(&s.queriesReceived, 1)
 
-	// Reset deadline before writing.
-	if err := stream.SetWriteDeadline(time.Now().Add(DoQStreamIdleTimeout)); err != nil {
-		atomic.AddUint64(&s.errors, 1)
-		util.Warnf("doq: failed to set stream write deadline: %v", err)
-		return
-	}
-
 	s.handler.ServeDoQ(wrappedStream, query)
 
-	atomic.AddUint64(&s.queriesResponded, 1)
-
-	// Close the stream (sends FIN to client).
-	if err := stream.Close(); err != nil {
-		atomic.AddUint64(&s.errors, 1)
-		util.Warnf("doq: failed to close stream: %v", err)
-		return
+	// Without a complete answer the stream is reset, not finished: a FIN says
+	// that everything was sent, and a client that gets it without an answer
+	// has to give up the whole connection (RFC 9250 §4.3.2, §4.3.3; F1050).
+	if wrappedStream.answered && !wrappedStream.writeFailed {
+		atomic.AddUint64(&s.queriesResponded, 1)
+		// Close the stream (sends FIN to client).
+		if err := stream.Close(); err != nil {
+			atomic.AddUint64(&s.errors, 1)
+			util.Warnf("doq: failed to close stream: %v", err)
+			return
+		}
+	} else {
+		stream.CancelWrite(doqInternalError)
 	}
 	streamDone = true
 

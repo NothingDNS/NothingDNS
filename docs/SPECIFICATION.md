@@ -258,8 +258,10 @@ DNS label compression (RFC 1035 §4.1.4) using pointer offsets (0xC0 prefix). Bo
 - Port 853/UDP (default)
 - QUIC transport by `github.com/quic-go/quic-go` (the one transport dependency,
   see the dependency policy); TLS 1.3 is part of QUIC
-- One DNS message per QUIC stream
+- One query per QUIC stream; a query without an answer (for example RPZ `DROP`)
+  gets its stream reset with `DOQ_INTERNAL_ERROR`, never an empty stream
 - ALPN: `doq`
+- Zone transfers as over TCP (`transfer.allow_list`, TSIG)
 - Per-address connection limits count an IPv6 client by its /64
 
 ---
@@ -536,7 +538,7 @@ the data:
 
 ### 7.1 AXFR (RFC 5936)
 - Full zone transfer (primary → secondary)
-- TCP only (no UDP for AXFR)
+- TCP, DoT, XoT and DoQ (no UDP for AXFR)
 - Multi-message transfer for large zones
 - SOA serial-based triggering
 

@@ -168,9 +168,6 @@ func (a *doqHandlerAdapter) ServeDoQ(stream *quic.Stream, queryData []byte) {
 		return
 	}
 	defer msg.Release()
-	if len(msg.Questions) == 0 {
-		return
-	}
 
 	rw := &doqResponseWriter{stream: stream, remoteAddr: stream.RemoteAddr(), query: msg}
 	a.handler.ServeDNS(rw, msg)

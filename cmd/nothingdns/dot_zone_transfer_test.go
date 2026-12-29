@@ -8,7 +8,9 @@ import (
 	"github.com/nothingdns/nothingdns/internal/zone"
 )
 
-func newDoTTransferTestHandler() *integratedHandler {
+func newDoTTransferTestHandler() *integratedHandler { return newTransferTestHandler("10.0.0.0/8") }
+
+func newTransferTestHandler(allow string) *integratedHandler {
 	h := newTestHandler()
 	z := zone.NewZone("example.com.")
 	z.SOA = &zone.SOARecord{Name: "example.com.", MName: "ns1.example.com.", RName: "admin.example.com.", Serial: 2}
@@ -17,7 +19,7 @@ func newDoTTransferTestHandler() *integratedHandler {
 		{Name: "example.com.", TTL: 300, Class: "IN", Type: "NS", RData: "ns1.example.com."},
 	}
 	zones := map[string]*zone.Zone{"example.com.": z}
-	h.transfer.AXFRServer = transfer.NewAXFRServer(zones, transfer.WithAllowList([]string{"10.0.0.0/8"}))
+	h.transfer.AXFRServer = transfer.NewAXFRServer(zones, transfer.WithAllowList([]string{allow}))
 	h.transfer.IXFRServer = transfer.NewIXFRServer(h.transfer.AXFRServer)
 	return h
 }
@@ -50,12 +52,12 @@ func TestDoTZoneTransfersUseStreamPath(t *testing.T) {
 }
 
 func TestZoneTransferRejectsDatagramTransports(t *testing.T) {
-	for _, name := range []string{"udp", "doq", "doh"} {
+	for _, name := range []string{"udp", "https"} {
 		if isZoneTransferStreamProtocol(name) {
 			t.Errorf("%s unexpectedly accepted as a multi-message transfer stream", name)
 		}
 	}
-	for _, name := range []string{"tcp", "dot"} {
+	for _, name := range []string{"tcp", "dot", "quic"} {
 		if !isZoneTransferStreamProtocol(name) {
 			t.Errorf("%s unexpectedly rejected as a transfer stream", name)
 		}
