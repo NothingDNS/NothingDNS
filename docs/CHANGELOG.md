@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.4] — 2026-12-29
+
+A blocklist, RPZ or GeoIP source that is missing or cannot be downloaded no longer keeps the server from starting or a reload from being applied. Upgrading is recommended if you use any of them.
+
 ### Fixed
 
 - **A blocklist URL that could not be downloaded kept the server from starting**: it waited up to 30 seconds for each URL without answering any query, and then ended. A reload was refused for the same reason, so that zone changes were not applied either. A start or reload now waits at most 5 seconds for the lists. Downloads that take longer, or that fail and are repeated, go on in the background with a warning in the log. At a start the names of such a list are not blocked until it has arrived; after a reload its previous entries stay in use.
