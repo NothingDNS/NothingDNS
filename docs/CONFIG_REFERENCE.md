@@ -425,7 +425,8 @@ denenir; daha yeni bir seri numarası veren ilk master'da durulur. Bir master
 erişilemezse ya da elindeki zone daha yeni değilse sıradakine sorulur; NOTIFY
 daha da yeni bir seri numarası bildirdiyse ona ulaşılana kadar devam edilir.
 En az bir master yanıt verdiyse yenileme başarılı sayılır; yanıt vermeyenler
-log'a uyarı olarak yazılır. `tsig_key_name` + `tsig_secret` birlikte
+log'a uyarı olarak yazılır. Bir master'dan aynı anda en fazla 10 zone çekilir;
+diğerleri sırasını bekler. `tsig_key_name` + `tsig_secret` birlikte
 verilirse transfer istekleri TSIG ile imzalanır (anahtar adı büyük/küçük harf
 duyarsız, sondaki nokta isteğe bağlı; aynı adın farklı slave zone'larda farklı
 secret ile kullanılması doğrulama hatasıdır).

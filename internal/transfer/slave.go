@@ -257,11 +257,21 @@ type SlaveManager struct {
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
 	// persistDir, when set, holds one zone file per slave zone (F725).
 	persistDir string
+	// ctx ends the transfers in progress when Stop is called (F1057).
+	ctx    context.Context
+	cancel context.CancelFunc
+	// gates limits the transfers per master (F1058); guarded by gatesMu.
+	gates   map[string]*masterGate
+	gatesMu sync.Mutex
 }
 
 // NewSlaveManager creates a new slave zone manager.
 func NewSlaveManager(keyStore *KeyStore) *SlaveManager {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &SlaveManager{
+		ctx:        ctx,
+		cancel:     cancel,
+		gates:      make(map[string]*masterGate),
 		slaveZones: make(map[string]*SlaveZone),
 		clients:    make(map[string]*IXFRClient),
 		notifyChan: make(chan *NOTIFYRequest, 100),
@@ -322,6 +332,7 @@ func (sm *SlaveManager) AddSlaveZone(config SlaveZoneConfig) error {
 	clientOpts := []IXFROption{
 		WithIXFRTimeout(config.Timeout),
 		withIXFRLoneSOAEnds(),
+		withIXFRContext(sm.ctx),
 	}
 
 	if config.TSIGKeyName != "" && sm.keyStore != nil {
@@ -391,14 +402,15 @@ func (sm *SlaveManager) Start() {
 }
 
 // Stop stops the slave manager: it cancels every zone's SOA refresh/retry
-// timer, keeps new ones from being armed, and waits for in-flight transfers.
-// Idempotent.
+// timer, keeps new ones from being armed, ends the transfers in progress and
+// waits for them. Idempotent.
 func (sm *SlaveManager) Stop() {
 	closed := false
 	sm.stopOnce.Do(func() {
 		sm.mu.Lock()
 		sm.stopped = true
 		close(sm.stopChan)
+		sm.cancel()
 		for _, sz := range sm.slaveZones {
 			sz.mu.Lock()
 			sz.cancelTimerLocked()
@@ -544,8 +556,8 @@ func (sm *SlaveManager) logTransferOutcome(zoneName string, sz *SlaveZone, err e
 		util.Infof("slave: zone %s transferred (serial %d)", zoneName, sz.GetLastSerial())
 		return
 	}
-	if errors.Is(err, errSlaveZoneRemoved) {
-		return
+	if errors.Is(err, errSlaveZoneRemoved) || sm.ctx.Err() != nil {
+		return // removed, or ended by Stop
 	}
 	util.Warnf("slave: transfer of %s failed: %v", zoneName, err)
 	if sz.Expired() {
@@ -581,14 +593,9 @@ func (sm *SlaveManager) transferOnce(zoneName string, slaveZone *SlaveZone) erro
 	var lastErr error
 	var failed []string
 	succeeded := false
-masters:
 	for i, master := range slaveZone.Config.Masters {
-		if succeeded {
-			select {
-			case <-sm.stopChan:
-				break masters
-			default:
-			}
+		if sm.ctx.Err() != nil && (succeeded || lastErr != nil) {
+			break
 		}
 		// The stored client is bound to Masters[0]; other masters get their own.
 		var masterClient *IXFRClient
@@ -621,13 +628,27 @@ masters:
 // fallback, or AXFR) and applies it. announced: a NOTIFY promised a serial
 // newer than the held one, so a full transfer needs no SOA check first.
 func (sm *SlaveManager) transferFromMaster(slaveZone *SlaveZone, client *IXFRClient, master string, announced bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), slaveZone.Config.Timeout)
+	records, err := sm.fetchFromMaster(slaveZone, client, master, announced)
+	if err != nil {
+		return err
+	}
+
+	// Apply the transferred zone
+	return sm.applyTransferredZone(slaveZone, records)
+}
+
+// fetchFromMaster is the network part of transferFromMaster.
+func (sm *SlaveManager) fetchFromMaster(slaveZone *SlaveZone, client *IXFRClient, master string, announced bool) (records []*protocol.ResourceRecord, err error) {
+	gate := sm.gateFor(master)
+	if err := gate.enter(sm.ctx); err != nil {
+		return nil, err
+	}
+	defer func() { gate.leave(err) }()
+
+	ctx, cancel := context.WithTimeout(sm.ctx, slaveZone.Config.Timeout)
 	defer cancel()
 
 	// Try IXFR first (if we have a previous serial)
-	var records []*protocol.ResourceRecord
-	var err error
-
 	if slaveZone.Config.TransferType == "ixfr" && slaveZone.GetLastSerial() > 0 {
 		records, err = sm.performIXFRFrom(ctx, client, slaveZone, master)
 		if err != nil && !isDialError(err) {
@@ -637,12 +658,7 @@ func (sm *SlaveManager) transferFromMaster(slaveZone *SlaveZone, client *IXFRCli
 	} else {
 		records, err = sm.fullTransferIfChanged(ctx, slaveZone, master, announced)
 	}
-	if err != nil {
-		return err
-	}
-
-	// Apply the transferred zone
-	return sm.applyTransferredZone(slaveZone, records)
+	return records, err
 }
 
 // performIXFR performs an incremental zone transfer from the first master.
@@ -654,10 +670,11 @@ func (sm *SlaveManager) performIXFR(ctx context.Context, client *IXFRClient, sla
 func (sm *SlaveManager) performIXFRFrom(ctx context.Context, client *IXFRClient, slaveZone *SlaveZone, master string) ([]*protocol.ResourceRecord, error) {
 	// Create IXFR client if not provided
 	if client == nil {
-		client = NewIXFRClient(master, WithIXFRTimeout(slaveZone.Config.Timeout), withIXFRLoneSOAEnds())
+		opts := []IXFROption{WithIXFRTimeout(slaveZone.Config.Timeout), withIXFRLoneSOAEnds(), withIXFRContext(sm.ctx)}
 		if sm.keyStore != nil {
-			client = NewIXFRClient(master, WithIXFRTimeout(slaveZone.Config.Timeout), withIXFRLoneSOAEnds(), WithIXFRKeyStore(sm.keyStore))
+			opts = append(opts, WithIXFRKeyStore(sm.keyStore))
 		}
+		client = NewIXFRClient(master, opts...)
 	}
 
 	// Get TSIG key if configured
@@ -734,13 +751,13 @@ func (sm *SlaveManager) performAXFRFrom(ctx context.Context, slaveZone *SlaveZon
 // configured.
 func (sm *SlaveManager) axfrClientFor(slaveZone *SlaveZone, master string) (*AXFRClient, *TSIGKey, error) {
 	if slaveZone.Config.TSIGKeyName == "" || sm.keyStore == nil {
-		return NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout)), nil, nil
+		return NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout), withAXFRContext(sm.ctx)), nil, nil
 	}
 	tsigKey, ok := sm.keyStore.GetKey(slaveZone.Config.TSIGKeyName)
 	if !ok {
 		return nil, nil, fmt.Errorf("TSIG key %q not found", slaveZone.Config.TSIGKeyName)
 	}
-	return NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout), WithAXFRKeyStore(sm.keyStore)), tsigKey, nil
+	return NewAXFRClient(master, WithAXFRTimeout(slaveZone.Config.Timeout), withAXFRContext(sm.ctx), WithAXFRKeyStore(sm.keyStore)), tsigKey, nil
 }
 
 // applyTransferredZone applies transferred records to the slave zone. It

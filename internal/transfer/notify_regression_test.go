@@ -104,7 +104,8 @@ func TestNOTIFY_WithoutSOAHintTriggersTransfer(t *testing.T) {
 		sm.slaveZones["example.com."] = sz
 		sm.clients["example.com."] = NewIXFRClient(sz.Config.Masters[0])
 		sm.handleNotify(req)
-		sm.Stop() // barrier: a started transfer has finished
+		sm.wg.Wait() // a started transfer has finished; Stop would end it
+		sm.Stop()
 		stop()
 		return int(transfers.Load())
 	}

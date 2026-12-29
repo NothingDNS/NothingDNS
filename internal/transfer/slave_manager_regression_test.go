@@ -139,7 +139,8 @@ func TestSlaveManager_TSIGSecretSignsTransfers(t *testing.T) {
 	if err := sm.AddSlaveZone(cfg); err != nil {
 		t.Fatalf("AddSlaveZone: %v", err)
 	}
-	sm.Stop() // barrier: the initial transfer has finished
+	sm.wg.Wait() // the initial transfer has finished; Stop would end it
+	sm.Stop()
 	if n := stop(); n != 1 {
 		t.Fatalf("keyed slave zone sent %d transfer requests, want 1", n)
 	}
@@ -175,6 +176,7 @@ func TestSlaveManager_FailsOverToNextMaster(t *testing.T) {
 	if err := sm.AddSlaveZone(r31Config(dead, good.ln.Addr().String())); err != nil {
 		t.Fatalf("AddSlaveZone: %v", err)
 	}
+	sm.wg.Wait()
 	sm.Stop()
 	if n := stop(); n != 1 {
 		t.Fatalf("second master served %d transfers, want 1", n)
@@ -209,6 +211,7 @@ func TestSlaveManager_NotifyStormCoalesced(t *testing.T) {
 	r31Refuse(first)
 	r31Refuse(<-m.accepted) // the single coalesced follow-up run
 	stop := m.serve(r31Refuse)
+	sm.wg.Wait()
 	sm.Stop()
 	if n := stop(); n != 2 {
 		t.Fatalf("11 NOTIFYs produced %d transfers, want 2 (one + one coalesced re-run)", n)

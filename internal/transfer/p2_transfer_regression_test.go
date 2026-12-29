@@ -231,6 +231,7 @@ func TestSlaveManager_SOATimersCooperateWithNotify(t *testing.T) {
 	r31ServeAXFR(3)(<-m.accepted) // the coalesced follow-up
 	t3 := clk.next(t)
 	stop := m.serve(r31Refuse)
+	sm.wg.Wait()
 	sm.Stop()
 	if n := stop(); n != 4 {
 		t.Fatalf("master saw %d transfers, want 4 (load, NOTIFY, NOTIFY+coalesced SOA check)", n)

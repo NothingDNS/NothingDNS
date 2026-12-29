@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -23,6 +24,10 @@ import (
 // largest real-world zones (.nz AXFR ≈ 140 MiB) while bounding worst-case
 // memory to a known ceiling.
 const maxTransferBytes = 512 << 20
+
+// maxTransferRecords bounds the records of a received transfer. The largest
+// zones this server can serve must fit: one million was too few (F1059).
+const maxTransferRecords = 10_000_000
 
 // AXFRRequest represents an AXFR request
 // Wire format: Question section with QTYPE=AXFR, QCLASS=IN
@@ -511,9 +516,27 @@ func canonicalName(name string) string {
 // AXFRClient represents an AXFR client
 // Can request zone transfers from remote servers
 type AXFRClient struct {
-	server   string        // Server address (host:port)
-	keyStore *KeyStore     // TSIG keys for authentication
-	timeout  time.Duration // Connection timeout
+	server   string          // Server address (host:port)
+	keyStore *KeyStore       // TSIG keys for authentication
+	timeout  time.Duration   // Connection timeout
+	ctx      context.Context // ends the transfers when done; never nil
+}
+
+// withAXFRContext ends the client's transfers when ctx is done.
+func withAXFRContext(ctx context.Context) AXFROption {
+	return func(c *AXFRClient) { c.ctx = ctx }
+}
+
+// dialTransfer connects to server. The connection is closed when ctx is done,
+// so that no read waits longer than that; release ends this and closes it.
+func dialTransfer(ctx context.Context, server string, timeout time.Duration) (conn net.Conn, release func(), err error) {
+	d := net.Dialer{Timeout: timeout}
+	conn, err = d.DialContext(ctx, "tcp", server)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connecting to server: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return conn, func() { stop(); _ = conn.Close() }, nil
 }
 
 // AXFROption configures the AXFR client
@@ -539,6 +562,7 @@ func NewAXFRClient(server string, opts ...AXFROption) *AXFRClient {
 		server:   server,
 		keyStore: NewKeyStore(),
 		timeout:  30 * time.Second,
+		ctx:      context.Background(),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -556,11 +580,11 @@ func (c *AXFRClient) Transfer(zoneName string, key *TSIGKey) ([]*protocol.Resour
 	}
 
 	// Connect to server via TCP
-	conn, err := net.DialTimeout("tcp", c.server, c.timeout)
+	conn, release, err := dialTransfer(c.ctx, c.server, c.timeout)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to server: %w", err)
+		return nil, err
 	}
-	defer conn.Close()
+	defer release()
 
 	// Send request
 	if err := c.sendMessage(conn, req); err != nil {
@@ -720,7 +744,7 @@ func (c *AXFRClient) receiveAXFRResponseForRequest(conn net.Conn, expectedTXID u
 		// caller reads them. Unreleased pooled messages are reclaimed by
 		// the garbage collector — the documented safe fallback in the
 		// protocol pool contract.
-		msg, err := protocol.UnpackMessage(msgBuf)
+		msg, err := protocol.UnpackTransferMessage(msgBuf)
 		if err != nil {
 			return nil, fmt.Errorf("unpacking message: %w", err)
 		}
@@ -784,8 +808,8 @@ func (c *AXFRClient) receiveAXFRResponseForRequest(conn net.Conn, expectedTXID u
 		}
 
 		// Safety check: prevent infinite loop
-		if len(records) > 1000000 {
-			return nil, fmt.Errorf("AXFR response too large")
+		if len(records) > maxTransferRecords {
+			return nil, fmt.Errorf("AXFR response has more than %d records", maxTransferRecords)
 		}
 	}
 

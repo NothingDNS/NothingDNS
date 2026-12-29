@@ -108,8 +108,11 @@ slave_zones:
     tsig_key_name: x6-xfr-key.example.
     tsig_secret: "%s"
 `, dir, msrv.Addr().String(), b64), map[string]*zone.Zone{})
-	slave.Stop() // waits for the initial transfer
+	defer slave.Stop()
 	sz := slave.Result().SlaveManager.GetSlaveZone("example.com.")
+	for end := time.Now().Add(10 * time.Second); sz != nil && sz.GetLastSerial() == 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond) // the initial transfer runs in the background
+	}
 	if sz == nil || sz.GetLastSerial() != 2 {
 		var got uint32
 		if sz != nil {

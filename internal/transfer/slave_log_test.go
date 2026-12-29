@@ -19,7 +19,7 @@ func TestSlaveLogsTransferOutcomeAndExpiry(t *testing.T) {
 	util.SetDefaultLogger(util.NewLogger(util.DEBUG, util.TextFormat, &buf))
 	defer util.SetDefaultLogger(prev)
 
-	sm := &SlaveManager{}
+	sm := NewSlaveManager(nil)
 	sz := &SlaveZone{LastSerial: 7, expireAt: time.Now().Add(-time.Second)}
 
 	sm.logTransferOutcome("c.example.", sz, nil)

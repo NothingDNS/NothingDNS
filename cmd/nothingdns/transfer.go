@@ -362,6 +362,10 @@ var errTransferSign = errors.New("signing transfer response")
 // a message only, so larger ones save little.
 const transferMessageSize = 16 << 10
 
+// transferMessageRecords bounds the records of such a message: secondaries
+// that run NothingDNS 1.6.4 or older refuse more than 512 (F1056).
+const transferMessageRecords = 500
+
 // writeTransferStream writes records as an AXFR/IXFR response, as many per
 // message as fit transferMessageSize (RFC 5936 §2.2; one per message made a
 // large zone slow to send, F1046). When tsigKey is set (the request was TSIG-verified with it), every
@@ -380,7 +384,7 @@ func writeTransferStream(w server.ResponseWriter, r *protocol.Message, records [
 	}
 	for i := 0; len(records) > 0; i++ {
 		n, size := 0, 0
-		for n < len(records) && (n == 0 || size+records[n].WireLength() <= transferMessageSize) {
+		for n < min(len(records), transferMessageRecords) && (n == 0 || size+records[n].WireLength() <= transferMessageSize) {
 			size += records[n].WireLength()
 			n++
 		}

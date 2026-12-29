@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -590,9 +591,10 @@ func (s *IXFRServer) changeToRR(change zone.RecordChange) (*protocol.ResourceRec
 
 // IXFRClient represents an IXFR client
 type IXFRClient struct {
-	server   string        // Server address (host:port)
-	keyStore *KeyStore     // TSIG keys for authentication
-	timeout  time.Duration // Connection timeout
+	server   string          // Server address (host:port)
+	keyStore *KeyStore       // TSIG keys for authentication
+	timeout  time.Duration   // Connection timeout
+	ctx      context.Context // ends the transfers when done; never nil
 	// loneSOAEnds completes the transfer at a message that holds only an SOA
 	// not newer than the client's. Such a message is the up-to-date answer
 	// (RFC 1995 §2), but could also open a full zone sent one record per
@@ -603,6 +605,11 @@ type IXFRClient struct {
 // withIXFRLoneSOAEnds sets loneSOAEnds.
 func withIXFRLoneSOAEnds() IXFROption {
 	return func(c *IXFRClient) { c.loneSOAEnds = true }
+}
+
+// withIXFRContext ends the client's transfers when ctx is done.
+func withIXFRContext(ctx context.Context) IXFROption {
+	return func(c *IXFRClient) { c.ctx = ctx }
 }
 
 // IXFROption configures the IXFR client
@@ -628,6 +635,7 @@ func NewIXFRClient(server string, opts ...IXFROption) *IXFRClient {
 		server:   server,
 		keyStore: NewKeyStore(),
 		timeout:  30 * time.Second,
+		ctx:      context.Background(),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -645,11 +653,11 @@ func (c *IXFRClient) Transfer(zoneName string, currentSerial uint32, key *TSIGKe
 	}
 
 	// Connect to server via TCP
-	conn, err := net.DialTimeout("tcp", c.server, c.timeout)
+	conn, release, err := dialTransfer(c.ctx, c.server, c.timeout)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to server: %w", err)
+		return nil, err
 	}
-	defer conn.Close()
+	defer release()
 
 	// Send request
 	if err := c.sendMessage(conn, req); err != nil {
@@ -911,7 +919,7 @@ func (c *IXFRClient) receiveIXFRResponseForRequest(conn net.Conn, expectedTXID u
 		// them. Unreleased pooled messages are reclaimed by the garbage
 		// collector — the documented safe fallback in the protocol pool
 		// contract.
-		msg, err := protocol.UnpackMessage(msgBuf)
+		msg, err := protocol.UnpackTransferMessage(msgBuf)
 		if err != nil {
 			return nil, fmt.Errorf("unpacking IXFR message: %w", err)
 		}
@@ -982,8 +990,8 @@ func (c *IXFRClient) receiveIXFRResponseForRequest(conn net.Conn, expectedTXID u
 		}
 
 		// Safety check
-		if len(records) > 1000000 {
-			return nil, fmt.Errorf("IXFR response too large")
+		if len(records) > maxTransferRecords {
+			return nil, fmt.Errorf("IXFR response has more than %d records", maxTransferRecords)
 		}
 	}
 

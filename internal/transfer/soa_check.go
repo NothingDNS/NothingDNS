@@ -25,11 +25,11 @@ func (c *AXFRClient) querySOA(zoneName string, key *TSIGKey) (*protocol.Resource
 			return nil, fmt.Errorf("reading SOA query MAC: %w", err)
 		}
 	}
-	conn, err := net.DialTimeout("tcp", c.server, c.timeout)
+	conn, release, err := dialTransfer(c.ctx, c.server, c.timeout)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to server: %w", err)
+		return nil, err
 	}
-	defer conn.Close()
+	defer release()
 	if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
 		return nil, fmt.Errorf("setting deadline: %w", err)
 	}

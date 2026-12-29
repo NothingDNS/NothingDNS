@@ -497,6 +497,17 @@ func validateResourceRecordsForPack(section string, records []*ResourceRecord) e
 // to the pool. Failure to Release just falls back to GC reclamation —
 // no leak, only a missed pooling opportunity.
 func UnpackMessage(buf []byte) (*Message, error) {
+	return unpackMessage(buf, MaxAnswers)
+}
+
+// UnpackTransferMessage is UnpackMessage for the messages of a zone transfer,
+// which may hold as many answer records as fit (RFC 5936 §2.2). With small
+// records that is far more than MaxAnswers (F1055).
+func UnpackTransferMessage(buf []byte) (*Message, error) {
+	return unpackMessage(buf, 0xffff)
+}
+
+func unpackMessage(buf []byte, maxAnswers int) (*Message, error) {
 	if len(buf) < HeaderLen {
 		return nil, ErrBufferTooSmall
 	}
@@ -562,9 +573,9 @@ func UnpackMessage(buf []byte) (*Message, error) {
 	}
 
 	// Unpack answers
-	if int(msg.Header.ANCount) > MaxAnswers {
+	if n := int(msg.Header.ANCount); n > maxAnswers {
 		msg.Release()
-		return nil, fmt.Errorf("too many answer records: %d (max %d)", msg.Header.ANCount, MaxAnswers)
+		return nil, fmt.Errorf("too many answer records: %d (max %d)", n, maxAnswers)
 	}
 	for i := 0; i < int(msg.Header.ANCount); i++ {
 		if offset >= len(buf) {

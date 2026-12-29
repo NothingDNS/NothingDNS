@@ -539,7 +539,11 @@ the data:
 ### 7.1 AXFR (RFC 5936)
 - Full zone transfer (primary → secondary)
 - TCP, DoT, XoT and DoQ (no UDP for AXFR)
-- Multi-message transfer for large zones
+- Multi-message transfer for large zones: up to 500 records or 16 KiB per message
+  sent; when receiving, as many records per message as fit (RFC 5936 §2.2)
+- A secondary transfers at most 10 zones from one master at a time; a shutdown
+  ends transfers in progress
+- A received transfer may have up to 10 million records and 512 MiB
 - SOA serial-based triggering
 
 ### 7.2 IXFR (RFC 1995)
