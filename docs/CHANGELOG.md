@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A blocklist URL that could not be downloaded kept the server from starting**: it waited up to 30 seconds for each URL without answering any query, and then ended. A reload was refused for the same reason, so that zone changes were not applied either. A start or reload now waits at most 5 seconds for the lists. Downloads that take longer, or that fail and are repeated, go on in the background with a warning in the log. At a start the names of such a list are not blocked until it has arrived; after a reload its previous entries stay in use.
+- **The examples for `blocklist.urls` could not work**: they had host names, but only public IP addresses are accepted, and the server did not start with them although `-validate-config` called the configuration valid. Such a URL is now reported by `-validate-config` and in the log, and the server runs without that list. The documentation shows how to use lists that have a host name.
+
 ## [1.6.3] — 2026-12-29
 
 A single query or client could stop the answers to everyone: servers that do not answer kept all workers busy, and a configuration reload waited for every query in progress. Upgrading is recommended for everyone.

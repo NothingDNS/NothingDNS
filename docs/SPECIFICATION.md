@@ -664,7 +664,16 @@ the data:
   with the number of skipped lines
 - URL sources must be `https://` with an IP-literal host that is not private,
   loopback or link-local (redirects are checked the same way); response bodies
-  and entry counts are capped
+  and entry counts are capped. Lists that are published under a host name have
+  to be downloaded to a file by other means (cron and `curl`), followed by a
+  reload
+- A URL source never keeps the server from starting or a reload from being
+  applied. A start or reload waits up to 5 seconds for the downloads; later
+  ones are applied when they finish. A failed download is logged and repeated
+  after 30 seconds, then at doubling intervals of up to 30 minutes; after a
+  reload the list's previous entries stay in use until then. A URL that is not
+  allowed is logged and not used. A downloaded list is fetched again only by a
+  reload. A file that cannot be read is an error
 - A listed name blocks itself and its subdomains
 - The header lines of a hosts file are not entries: `localhost` and names below
   it (answered locally, RFC 6761), `localhost.localdomain`, `local`,
@@ -723,7 +732,7 @@ blocklist:
   files:
     - "/etc/nothingdns/blocklists/default.txt"
   urls:
-    - "https://example.com/blocklist.txt"
+    - "https://203.0.113.10/blocklist.txt"   # IP address only, no host name
 ```
 
 ### 9.2 GeoDNS

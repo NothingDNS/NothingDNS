@@ -281,8 +281,9 @@ config:
     enabled: false
     files: []
     urls: []
+    # The host must be a public IP address, not a name.
     # urls:
-    #   - "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+    #   - "https://203.0.113.10/hosts.txt"
 
   # GeoDNS configuration
   geodns:

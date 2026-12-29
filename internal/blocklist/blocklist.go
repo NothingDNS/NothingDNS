@@ -3,6 +3,7 @@ package blocklist
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,11 @@ type Blocklist struct {
 	// cnameInspection is Config.CNAMEInspection; fixed for the blocklist's
 	// lifetime (a config reload builds a new Blocklist).
 	cnameInspection bool
+
+	// ctx ends with Close; the background downloads of Start run under it.
+	ctx        context.Context
+	cancel     context.CancelFunc
+	retryPause time.Duration // before the first retry of a failed download
 }
 
 // Config holds blocklist configuration.
@@ -99,6 +105,7 @@ func (r *maxBytesReader) Read(p []byte) (int, error) {
 
 // New creates a new blocklist manager.
 func New(cfg Config) *Blocklist {
+	ctx, cancel := context.WithCancel(context.Background())
 	bl := &Blocklist{
 		entries:         make(map[string]Entry),
 		sourceEntries:   make(map[string]map[string]Entry),
@@ -108,6 +115,9 @@ func New(cfg Config) *Blocklist {
 		urls:            cfg.URLs,
 		baseDir:         cfg.BaseDir,
 		cnameInspection: cfg.CNAMEInspection,
+		ctx:             ctx,
+		cancel:          cancel,
+		retryPause:      firstRetryPause,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 			// SECURITY: Re-validate every redirect hop. Without this, Go's default
@@ -129,8 +139,14 @@ func New(cfg Config) *Blocklist {
 	return bl
 }
 
-// Close releases resources held by the blocklist.
+// Close ends the background downloads; none changes the blocklist afterwards.
+// Queries may still use it.
 func (bl *Blocklist) Close() error {
+	if bl.cancel != nil {
+		bl.mu.Lock()
+		bl.cancel()
+		bl.mu.Unlock()
+	}
 	if bl.httpClient != nil {
 		bl.httpClient.CloseIdleConnections()
 	}
@@ -159,7 +175,7 @@ func (bl *Blocklist) load() error {
 	bl.mu.RUnlock()
 	fetched := make(map[string]map[string]Entry, len(urls))
 	for _, url := range urls {
-		entries, err := bl.fetchURL(url)
+		entries, err := bl.fetchURL(context.Background(), url)
 		if err != nil {
 			return fmt.Errorf("loading blocklist from %s: %w", url, err)
 		}
@@ -319,7 +335,7 @@ type urlInfo struct {
 // loadURL downloads a blocklist and merges it in. The caller holds bl.mu; use
 // fetchURL first when the lock must not be held across the download.
 func (bl *Blocklist) loadURL(url string) error {
-	entries, err := bl.fetchURL(url)
+	entries, err := bl.fetchURL(context.Background(), url)
 	if err != nil {
 		return err
 	}
@@ -338,11 +354,15 @@ func (bl *Blocklist) installURL(url string, sourceEntries map[string]Entry) {
 // fetchURL downloads and parses a blocklist from a URL without touching the
 // blocklist's state, so it needs no lock: IsBlocked takes bl.mu on every query
 // and must not wait for a download.
-func (bl *Blocklist) fetchURL(url string) (map[string]Entry, error) {
+func (bl *Blocklist) fetchURL(ctx context.Context, url string) (map[string]Entry, error) {
 	if err := validateBlocklistURL(url); err != nil {
 		return nil, fmt.Errorf("invalid blocklist URL: %w", err)
 	}
-	resp, err := bl.httpClient.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("invalid blocklist URL: %w", err)
+	}
+	resp, err := bl.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetching %s: %w", url, err)
 	}
@@ -680,7 +700,7 @@ func containsString(list []string, s string) bool {
 
 // AddURL downloads and loads a blocklist from a URL.
 func (bl *Blocklist) AddURL(url string) error {
-	entries, err := bl.fetchURL(url)
+	entries, err := bl.fetchURL(context.Background(), url)
 	if err != nil {
 		return err
 	}

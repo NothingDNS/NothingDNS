@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nothingdns/nothingdns/internal/blocklist"
 	"github.com/nothingdns/nothingdns/internal/config"
@@ -41,7 +42,22 @@ type SecurityManager struct {
 
 // NewSecurityManager creates a new security manager with the given configuration.
 func NewSecurityManager(cfg *config.Config, logger *util.Logger) (*SecurityManager, error) {
+	return newSecurityManager(cfg, logger, nil)
+}
+
+// blocklistWait is how long a start or a reload waits for the blocklist URLs.
+// Lists that take longer are applied when they arrive (F1034).
+const blocklistWait = 5 * time.Second
+
+// newSecurityManager builds the manager that replaces the one with the
+// blocklist previous (nil at start).
+func newSecurityManager(cfg *config.Config, logger *util.Logger, previous *blocklist.Blocklist) (_ *SecurityManager, err error) {
 	mgr := &SecurityManager{logger: logger}
+	defer func() {
+		if err != nil {
+			_ = mgr.result.Blocklist.Close()
+		}
+	}()
 
 	// Initialize blocklist
 	mgr.result.Blocklist = blocklist.New(blocklist.Config{
@@ -52,7 +68,11 @@ func NewSecurityManager(cfg *config.Config, logger *util.Logger) (*SecurityManag
 		// CNAME cloaking: also block answers that lead to a listed name.
 		CNAMEInspection: cfg.Blocklist.CNAMEInspection,
 	})
-	if err := mgr.result.Blocklist.Load(); err != nil {
+	wait := blocklistWait
+	if !cfg.Blocklist.Enabled {
+		wait = 0
+	}
+	if err := mgr.result.Blocklist.Start(previous, wait); err != nil {
 		return nil, fmt.Errorf("loading blocklist: %w", err)
 	} else if cfg.Blocklist.Enabled {
 		stats := mgr.result.Blocklist.Stats()
@@ -156,6 +176,9 @@ func NewSecurityManager(cfg *config.Config, logger *util.Logger) (*SecurityManag
 
 // Stop stops the security manager and its components.
 func (m *SecurityManager) Stop() {
+	if m.result.Blocklist != nil {
+		_ = m.result.Blocklist.Close()
+	}
 	if m.result.RateLimiter != nil {
 		m.result.RateLimiter.Stop()
 	}

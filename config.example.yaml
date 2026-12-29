@@ -395,9 +395,11 @@ blocklist:
   files:
     # - /etc/nothingdns/blocklists/ads.txt
 
-  # Remote blocklist URLs
+  # Remote blocklist URLs, downloaded at start and on every reload. The host
+  # must be a public IP address, not a name; download lists that have a host
+  # name to a file (cron) and name it under files.
   urls:
-    # - https://example.com/blocklist.txt
+    # - https://203.0.113.10/blocklist.txt
 
   # Confine blocklist file sources to this directory. Required to add
   # file sources at runtime through the API (POST /api/v1/blocklists).

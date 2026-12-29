@@ -356,7 +356,11 @@ func reloadSecurityPolicy(bl blocklistReloader, rpzEngine rpzReloader, logger *u
 }
 
 func reloadSecurityComponents(cfg *config.Config, current *SecurityManager, handler *integratedHandler, apiServer *api.Server, logger *util.Logger) (*SecurityManager, *SecurityManagerResult, error) {
-	next, err := NewSecurityManager(cfg, logger)
+	var previous *blocklist.Blocklist
+	if current != nil {
+		previous = current.Result().Blocklist
+	}
+	next, err := newSecurityManager(cfg, logger, previous)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1636,6 +1640,14 @@ func validateRuntimeAssets(cfg *config.Config) error {
 			if _, err := loadZoneSigner(z, cfg.DNSSEC.Signing); err != nil {
 				// The server runs then, and always has (F1019).
 				util.Warnf("DNSSEC: zone %s in view %s is served UNSIGNED, cannot build its signer: %v", z.Origin, view.Name, err)
+			}
+		}
+	}
+	if cfg.Blocklist.Enabled {
+		for _, url := range cfg.Blocklist.URLs {
+			if err := blocklist.CheckURL(url); err != nil {
+				// The server runs without this list (F1034).
+				util.Warnf("blocklist: %s is NOT USED, correct or remove it: %v", url, err)
 			}
 		}
 	}

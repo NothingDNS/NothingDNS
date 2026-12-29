@@ -680,10 +680,14 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   http://localhost:8080/api/v1/blocklists \
   -d '{
-    "name": "ads",
-    "type": "hosts",
-    "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+    "url": "https://203.0.113.10/hosts.txt"
   }'
+# URLs must have a public IP address as host. For a list with a host name,
+# download it to a file under blocklist.base_dir and reload (cron):
+curl -fsSL -o /etc/nothingdns/blocklists/ads.tmp \
+  https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
+  && mv /etc/nothingdns/blocklists/ads.tmp /etc/nothingdns/blocklists/ads.txt \
+  && systemctl reload nothingdns
 
 # Reload blocklists
 curl -X POST -H "Authorization: Bearer $TOKEN" \
@@ -691,7 +695,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 # Remove blocklist
 curl -X DELETE -H "Authorization: Bearer $TOKEN" \
-  http://localhost:8080/api/v1/blocklists/ads
+  http://localhost:8080/api/v1/blocklists/https%3A%2F%2F203.0.113.10%2Fhosts.txt
 ```
 
 ### User Management

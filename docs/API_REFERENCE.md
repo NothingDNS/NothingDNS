@@ -1191,18 +1191,18 @@ Role: admin. Adds and immediately loads one source.
 | Field | Type | Notes |
 |---|---|---|
 | `file` | string | A file under `blocklist.base_dir`. Checked first if both fields are set. |
-| `url` | string | HTTPS URL; fetched right away |
+| `url` | string | HTTPS URL with a public IP address as host (host names are refused); fetched right away |
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/api/v1/blocklists \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"url":"https://example.com/hosts.txt"}'
+  -d '{"url":"https://203.0.113.10/hosts.txt"}'
 ```
 
 Response `201`:
 
 ```json
-{"message":"Blocklist URL added: https://example.com/hosts.txt"}
+{"message":"Blocklist URL added: https://203.0.113.10/hosts.txt"}
 ```
 
 For a file: `{"message":"Blocklist file added"}`.
@@ -1251,7 +1251,7 @@ curl -s -X POST "http://127.0.0.1:8080/api/v1/blocklists/%2Fetc%2Fnothingdns%2Fb
 Role: admin. Removes a source by its URL-encoded id.
 
 ```bash
-curl -s -X DELETE "http://127.0.0.1:8080/api/v1/blocklists/https%3A%2F%2Fexample.com%2Fhosts.txt" \
+curl -s -X DELETE "http://127.0.0.1:8080/api/v1/blocklists/https%3A%2F%2F203.0.113.10%2Fhosts.txt" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
