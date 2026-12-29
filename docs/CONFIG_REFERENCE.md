@@ -100,7 +100,7 @@ DNS dinleyicileri ve yönetim arayüzleri.
 | `udp_bind` / `tcp_bind` | `[]string` | `bind` | hayır | UDP ya da TCP için ayrı dinleme adresleri |
 | `udp_workers` | int | `0` (auto: NumCPU\*4) | hayır | Soket başına UDP worker sayısı. Worker'lar başka sunucuların yanıtını beklerken geçici worker eklenir (soket başına en çok 4096). Aynı anda en çok 4096 sorgu başka sunucuları bekler; fazlası, önbellekte yoksa hemen SERVFAIL alır |
 | `udp_listeners` | int | `0` (auto) | hayır | Adres başına `SO_REUSEPORT` UDP soket sayısı. `0` = otomatik: en az 4 CPU'lu Linux'ta 4, aksi halde 1; `1` tek soketi zorlar. İstemci başına sınır (`udp_rate_per_ip`) soket başınadır |
-| `tcp_workers` | int | `0` (auto: NumCPU\*2) | hayır | TCP worker sayısı |
+| `tcp_workers` | int | `0` | hayır | Etkisiz: her TCP bağlantısının kendi goroutine'i vardır |
 | `tls.enabled` | bool | `false` | hayır (DoT dinleyicisi yalnızca başlangıçta açılır/kapatılır) | DoT (DNS over TLS) etkinleştir |
 | `tls.cert_file` | string | — | içerik evet (SIGHUP / `POST /api/v1/config/reload` dosyayı yeniden okur; SNI'lı ve SNI'sız yeni el sıkışmalar yeni sertifikayı alır, açık bağlantılar eskisini korur; yüklenemezse eski sertifika kalır ve hata loglanır); yol değişikliği yeniden başlatma gerektirir | TLS sertifika yolu (`quic.*`/`xot.*` boşsa DoQ ve XoT de bunu kullanır) |
 | `tls.key_file` | string | — | `tls.cert_file` ile aynı | TLS özel anahtar yolu |

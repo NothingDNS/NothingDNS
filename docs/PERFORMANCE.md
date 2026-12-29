@@ -236,7 +236,6 @@ cache:
 ```yaml
 server:
   udp_workers: 32    # default 0 = CPU cores * 4
-  tcp_workers: 16    # default 0 = CPU cores * 2
 ```
 
 The defaults fit most machines; change them only with a measurement:
@@ -432,14 +431,16 @@ rrl:
 
 ### TCP Optimization
 
-`server.tcp_workers` is the only setting. The limits are fixed: 1000
+There is nothing to tune: every connection has its own goroutine and
+`server.tcp_workers` has no effect any more. The limits are fixed: 1000
 connections, 64 per client IP, 16 queries in flight per connection and an idle
 timeout of 30 seconds.
 
 ### TLS (DoT) Optimization
 
 There is nothing to tune: DoT accepts TLS 1.3 only, session tickets are on, and
-the limits are fixed at 1000 connections and 100 per client IP.
+the limits are fixed at 1000 connections, 100 per client IP and 16 queries in
+flight per connection.
 
 ### QUIC (DoQ) Optimization
 

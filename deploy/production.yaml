@@ -10,7 +10,7 @@ server:
   bind:
     - 0.0.0.0
   udp_workers: 0   # auto (NumCPU * 4)
-  tcp_workers: 0   # auto (NumCPU * 2)
+  tcp_workers: 0   # no effect: every TCP connection has its own goroutine
   udp_rate_per_ip: 0  # disable silent per-client UDP drop (default 100/s)
   tls:
     enabled: true

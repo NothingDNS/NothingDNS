@@ -570,7 +570,6 @@ grep -i "sign\|crypto" /var/log/nothingdns/*.log
    ```yaml
    server:
      udp_workers: 16
-     tcp_workers: 8
    ```
 
 ### Memory Growing

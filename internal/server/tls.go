@@ -41,6 +41,10 @@ const (
 	// total capacity.
 	TLSMaxConnectionsPerIP = 100
 
+	// TLSMaxPipelineQueries is the maximum number of concurrent in-flight
+	// queries per TLS connection, as for TCP.
+	TLSMaxPipelineQueries = TCPMaxPipelineQueries
+
 	// DefaultTLSPort is the default port for DNS over TLS.
 	DefaultTLSPort = 853
 )
@@ -381,11 +385,19 @@ func (s *TLSServer) decrementIPConn(ip string) {
 	s.ipConnCount[ip]--
 }
 
-// handleConnection processes a single TLS connection.
+// handleConnection processes a single TLS connection. Like the TCP server it
+// reads one message after the other and answers up to TLSMaxPipelineQueries of
+// them at the same time (RFC 7766 §6.2.1.1): stub resolvers send all their
+// queries over one connection, and answered in turn, one name whose servers
+// were silent held back every other answer (F1036).
 func (s *TLSServer) handleConnection(conn net.Conn) {
 	stopClose := context.AfterFunc(s.ctx, func() { conn.Close() })
 	defer stopClose()
+	var writeMu sync.Mutex
+	var wg sync.WaitGroup
+	pipeSem := make(chan struct{}, TLSMaxPipelineQueries)
 	defer func() {
+		wg.Wait()
 		if s.dsoHandler != nil {
 			s.dsoHandler.ConnClosed(conn)
 		}
@@ -420,18 +432,31 @@ func (s *TLSServer) handleConnection(conn net.Conn) {
 			return
 		}
 
-		// Read and process message using the same format as TCP
-		if !s.handleMessage(tlsConn) {
+		msg, ok := s.readMessage(tlsConn)
+		if !ok {
 			return
 		}
+		// DSO messages change the state of the connection, so they are
+		// handled in the order they arrive.
+		if len(msg) > 2 && msg[2]>>3&0x0F == protocol.OpcodeDSO {
+			s.processMessage(tlsConn, msg, &writeMu)
+			continue
+		}
+		pipeSem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-pipeSem }()
+			s.processMessage(tlsConn, msg, &writeMu)
+		}()
 	}
 }
 
-// handleMessage processes a single DNS message over TLS.
-// Returns false if the connection should be closed.
-func (s *TLSServer) handleMessage(conn *tls.Conn) bool {
+// readMessage reads one DNS message, framed as over TCP. It returns false if
+// the connection should be closed.
+func (s *TLSServer) readMessage(conn *tls.Conn) ([]byte, bool) {
 	if s.ctx.Err() != nil {
-		return false
+		return nil, false
 	}
 	// Read 2-byte length prefix
 	var lengthBuf [2]byte
@@ -439,7 +464,7 @@ func (s *TLSServer) handleMessage(conn *tls.Conn) bool {
 		if !errors.Is(err, io.EOF) {
 			atomic.AddUint64(&s.errors, 1)
 		}
-		return false
+		return nil, false
 	}
 
 	msgLen := binary.BigEndian.Uint16(lengthBuf[:])
@@ -447,25 +472,26 @@ func (s *TLSServer) handleMessage(conn *tls.Conn) bool {
 	// Sanity check message length
 	if msgLen == 0 || msgLen > TLSMaxMessageSize {
 		atomic.AddUint64(&s.errors, 1)
-		return false
+		return nil, false
 	}
 
 	// Read message body
 	msgBuf := make([]byte, msgLen)
 	if _, err := io.ReadFull(conn, msgBuf); err != nil {
 		atomic.AddUint64(&s.errors, 1)
-		return false
+		return nil, false
 	}
 
 	atomic.AddUint64(&s.messagesReceived, 1)
-
-	// Process the message using TCP handler logic
-	s.processMessage(conn, msgBuf)
-	return true
+	return msgBuf, true
 }
 
-// processMessage unpacks and handles a DNS message.
-func (s *TLSServer) processMessage(conn *tls.Conn, data []byte) {
+// processMessage unpacks and handles a DNS message. writeMu serializes the
+// writes on conn.
+func (s *TLSServer) processMessage(conn *tls.Conn, data []byte, writeMu *sync.Mutex) {
+	if s.ctx.Err() != nil {
+		return
+	}
 	// L-N7: per-message recover. UnpackMessage / EDNS0 parsing run
 	// before any ServeDNSWithRecovery wrapper sees the message, so
 	// the integratedHandler's recover at cmd/nothingdns/handler.go
@@ -489,7 +515,7 @@ func (s *TLSServer) processMessage(conn *tls.Conn, data []byte) {
 	// the regular query pipeline. DoT is the RFC 8490 §5.1 recommended
 	// transport for DSO.
 	if msg.Header.Flags.Opcode == protocol.OpcodeDSO {
-		s.handleDSO(conn, msg)
+		s.handleDSO(conn, msg, writeMu)
 		return
 	}
 
@@ -514,6 +540,7 @@ func (s *TLSServer) processMessage(conn *tls.Conn, data []byte) {
 		client:  client,
 		maxSize: TLSMaxMessageSize,
 		query:   msg,
+		writeMu: writeMu,
 	}
 
 	// Call handler
@@ -540,11 +567,12 @@ func (s *TLSServer) SetDSOHandler(h DSOConnHandler) {
 // handleDSO dispatches a DSO message (opcode 6) to the configured
 // DSOConnHandler. Without a handler the server answers NOTIMP; a handler
 // error is fatal per RFC 8490 §5.2 and forcibly aborts the connection.
-func (s *TLSServer) handleDSO(conn *tls.Conn, msg *protocol.Message) {
+func (s *TLSServer) handleDSO(conn *tls.Conn, msg *protocol.Message, writeMu *sync.Mutex) {
 	rw := &tlsResponseWriter{
 		conn:    conn,
 		client:  &ClientInfo{Addr: conn.RemoteAddr(), Protocol: "dot"},
 		maxSize: TLSMaxMessageSize,
+		writeMu: writeMu,
 	}
 
 	if s.dsoHandler == nil {
@@ -583,7 +611,8 @@ type tlsResponseWriter struct {
 	written bool
 	// query is the request being answered; a padded query gets a padded
 	// response (RFC 7830 §4).
-	query *protocol.Message
+	query   *protocol.Message
+	writeMu *sync.Mutex // serializes the writes of concurrent answers
 }
 
 func (w *tlsResponseWriter) ClientInfo() *ClientInfo {
@@ -595,7 +624,8 @@ func (w *tlsResponseWriter) MaxSize() int {
 }
 
 func (w *tlsResponseWriter) Write(msg *protocol.Message) (int, error) {
-	if w.written {
+	// Zone transfers are answered with several messages (F1039).
+	if w.written && !isTransferQuery(w.query) {
 		return 0, errors.New("response already written")
 	}
 	w.written = true
@@ -618,13 +648,30 @@ func (w *tlsResponseWriter) Write(msg *protocol.Message) (int, error) {
 	// Write length prefix
 	binary.BigEndian.PutUint16(frame[0:], uint16(n))
 
+	if w.writeMu != nil {
+		w.writeMu.Lock()
+		defer w.writeMu.Unlock()
+	}
+
 	// Set write timeout
 	if err := w.conn.SetWriteDeadline(time.Now().Add(TLSWriteTimeout)); err != nil {
 		return 0, fmt.Errorf("set write deadline: %w", err)
 	}
 
 	// Write response
-	return writeFullDNSFrame(w.conn, frame[:n+2])
+	sent, err := writeFullDNSFrame(w.conn, frame[:n+2])
+	if err != nil {
+		// crypto/tls refuses every write after a failed one; end the
+		// connection instead of leaving the client without answers.
+		_ = w.conn.Close()
+	}
+	return sent, err
+}
+
+// isTransferQuery reports whether q asks for a zone transfer (AXFR or IXFR).
+func isTransferQuery(q *protocol.Message) bool {
+	return q != nil && len(q.Questions) > 0 && q.Questions[0] != nil &&
+		(q.Questions[0].QType == protocol.TypeAXFR || q.Questions[0].QType == protocol.TypeIXFR)
 }
 
 // Stop gracefully shuts down the server.

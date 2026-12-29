@@ -1795,7 +1795,8 @@ Errors are plain text: `400` (invalid request or DNS message, no question),
 Enable with `server.http.dows_enabled: true`; path `server.http.dows_path`
 (default `/dns-ws`). After the WebSocket upgrade, send each DNS query as a
 binary frame containing a wire-format DNS message; answers come back as binary
-frames. Text frames are ignored. Each connection may send at most 100 queries
+frames, possibly in a different order: match them by message ID. Text frames are
+ignored. Each connection may send at most 100 queries
 per second. The `Origin` check is the same as for `/ws`.
 
 ### Oblivious DoH (RFC 9230)

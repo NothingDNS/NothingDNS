@@ -77,6 +77,11 @@ func PadResponseTo(query, resp *Message, packedLen, maxLen int) bool {
 	if resp == nil || packedLen < 0 || maxLen < 0 || packedLen > maxLen || !HasPaddingOption(query) {
 		return false
 	}
+	// A TSIG record covers the whole message and stays last (RFC 8945 §5.1):
+	// a signed response cannot be changed any more (F1041).
+	if n := len(resp.Additionals); n > 0 && resp.Additionals[n-1] != nil && resp.Additionals[n-1].Type == TypeTSIG {
+		return false
+	}
 	if resp.GetOPT() == nil {
 		if maxLen < 15 || packedLen > maxLen-15 {
 			return false

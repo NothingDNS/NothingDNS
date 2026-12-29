@@ -512,6 +512,11 @@ func (w *tcpResponseWriter) Write(msg *protocol.Message) (int, error) {
 
 	// Write response
 	sent, err := writeFullDNSFrame(w.conn, frame[:n+2])
+	if err != nil {
+		// Part of the frame may have been sent. The client would take the next
+		// answer for the rest of it, so nothing may follow (F1038).
+		_ = w.conn.Close()
+	}
 	if err == nil && sent > 0 {
 		if w.server != nil {
 			atomic.AddUint64(&w.server.messagesSent, 1)

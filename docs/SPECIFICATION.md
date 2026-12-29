@@ -227,16 +227,21 @@ DNS label compression (RFC 1035 §4.1.4) using pointer offsets (0xC0 prefix). Bo
 #### 3.2.2 TCP (RFC 7766)
 - Port 53 (default)
 - 2-byte length prefix before DNS message
-- Connection reuse (pipelining) support
+- Connection reuse with pipelining: up to 16 queries per connection are
+  answered at the same time, possibly out of order
+- A failed or timed-out write ends the connection
 - Read and write timeout: 30 seconds each (fixed)
 - Implementation: `net.Listen("tcp", ":53")`
 
 #### 3.2.3 DNS over TLS — DoT (RFC 7858)
 - Port 853 (default)
 - TLS 1.3 only (the listener sets it as the minimum)
-- Same wire format as TCP (2-byte length prefix)
+- Same wire format as TCP (2-byte length prefix) and the same pipelining
+  (RFC 7858 §3.3); DSO messages are handled in the order they arrive
+- Zone transfers as over TCP (`transfer.allow_list`, TSIG)
 - Certificate and key files (`server.tls`), re-read on SIGHUP; there is no built-in ACME/Let's Encrypt client
-- ALPN: not required for DoT
+- ALPN: not required for DoT; `dot` is selected when the client offers it
+  (zone transfers need it, RFC 9103 §7.1)
 - Implementation: `tls.Listen("tcp", ":853", tlsConfig)`
 
 #### 3.2.4 DNS over HTTPS — DoH (RFC 8484)

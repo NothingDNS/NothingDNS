@@ -293,8 +293,8 @@ type UDPServer struct {
 
 ### TCP Server
 
-- **Worker pool**: `runtime.NumCPU() * 2` goroutines
-- **Connection limits**: 1000 global, 10 per-IP
+- **One goroutine per connection**
+- **Connection limits**: 1000 global, 64 per client IP
 - **RFC 7766 pipelining**: 16 concurrent in-flight queries per connection
 - **2-byte length prefix** for DNS messages
 - **Write serialization** via `sync.Mutex` for pipelining safety
@@ -303,7 +303,9 @@ type UDPServer struct {
 
 - **RFC 8310 TLS profiles**: Opportunistic, Strict, Privacy
 - **Certificate reload on SIGHUP**: `server.CertReloader` served via `GetCertificate` for every handshake (with or without SNI)
-- **ALPN**: `dot` for strict, `dot`, `dns` for opportunistic
+- **ALPN**: `dot` is selected when the client offers it; not required
+- **Pipelining**: 16 concurrent in-flight queries per connection, as over TCP
+- **Connection limits**: 1000 global, 100 per client IP
 - **TLS 1.3 only** (minimum version)
 - **Cipher suites per RFC 7525**
 

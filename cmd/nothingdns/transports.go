@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -404,8 +405,13 @@ func buildTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 // reloads (reloadCertificates). Previously the pair was re-read from disk
 // on each SNI handshake while clients without SNI kept the startup
 // certificate until restart.
+//
+// ALPN "dot" is selected for clients that offer it: zone transfers over TLS
+// require it (RFC 9103 §7.1), and dig refuses them otherwise. It is not set for
+// the others, because crypto/tls would then refuse clients that only offer
+// something else (F1040).
 func dotTLSConfig(certs *server.CertReloader) *tls.Config {
-	return &tls.Config{
+	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{
 			tls.CurveP256,
@@ -413,6 +419,15 @@ func dotTLSConfig(certs *server.CertReloader) *tls.Config {
 		},
 		GetCertificate: certs.GetCertificate,
 	}
+	withALPN := cfg.Clone()
+	withALPN.NextProtos = []string{"dot"}
+	cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if slices.Contains(hello.SupportedProtos, "dot") {
+			return withALPN, nil
+		}
+		return nil, nil
+	}
+	return cfg
 }
 
 // reloadCertificates re-reads the certificate files of every running TLS

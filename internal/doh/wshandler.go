@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nothingdns/nothingdns/internal/protocol"
@@ -33,6 +34,10 @@ const (
 	// real DNS-over-WebSocket client.
 	wsRateLimitMessages = 100
 	wsRateLimitWindow   = time.Second
+
+	// wsMaxInFlight is the maximum number of queries of one DoWS connection
+	// answered at the same time, as for TCP and DoT.
+	wsMaxInFlight = server.TCPMaxPipelineQueries
 )
 
 // WSHandler handles DNS over WebSocket requests.
@@ -58,7 +63,14 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Handshake already wrote an HTTP error response.
 		return
 	}
+	// Queries are answered as soon as their answer is known, possibly out of
+	// order: in turn, one name whose servers were silent held back every other
+	// answer on the connection (F1037).
+	var writeMu sync.Mutex
+	var wg sync.WaitGroup
+	inFlight := make(chan struct{}, wsMaxInFlight)
 	defer func() {
+		wg.Wait()
 		if err := closeDoWSConn(conn); err != nil {
 			util.Warnf("dows: failed to close WebSocket connection: %v", err)
 		}
@@ -102,19 +114,24 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		h.serveQuery(conn, r, query)
+		inFlight <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-inFlight }()
+			h.serveQuery(conn, r, query, &writeMu)
+		}()
 	}
 }
 
-// serveQuery answers one DoWS query and releases it before the next frame is
-// read. A defer inside the read loop would hold every query on a long-lived
-// connection until it closes.
-func (h *WSHandler) serveQuery(conn *websocket.Conn, r *http.Request, query *protocol.Message) {
+// serveQuery answers one DoWS query and releases it.
+func (h *WSHandler) serveQuery(conn *websocket.Conn, r *http.Request, query *protocol.Message, writeMu *sync.Mutex) {
 	defer query.Release() // runs even if ServeDNS panics
 	rw := &wsResponseWriter{
 		conn:    conn,
 		httpReq: r,
 		query:   query,
+		writeMu: writeMu,
 	}
 	h.dnsHandler.ServeDNS(rw, query) // guarded by ServeDNSWithRecovery
 }
@@ -135,6 +152,7 @@ type wsResponseWriter struct {
 	conn    *websocket.Conn
 	httpReq *http.Request
 	query   *protocol.Message
+	writeMu *sync.Mutex // keeps each write deadline with its frame
 }
 
 // Write packs the DNS message to wire format and sends it as a binary
@@ -165,12 +183,19 @@ func (rw *wsResponseWriter) Write(msg *protocol.Message) (int, error) {
 		}
 	}
 
+	if rw.writeMu != nil {
+		rw.writeMu.Lock()
+		defer rw.writeMu.Unlock()
+	}
+
 	// Set write deadline to prevent blocking indefinitely on slow clients
 	if err := rw.conn.SetWriteDeadline(time.Now().Add(wsReadTimeout)); err != nil {
 		return 0, fmt.Errorf("dows: failed to set write deadline: %w", err)
 	}
 
 	if err := rw.conn.WriteMessage(wsBinaryMessage, buf[:n]); err != nil {
+		// Part of the frame may have been sent, so nothing may follow it.
+		_ = rw.conn.Close()
 		return 0, fmt.Errorf("dows: failed to write frame: %w", err)
 	}
 
