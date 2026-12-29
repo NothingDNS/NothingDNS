@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.2] — 2026-12-29
+
+For servers that forward to two or more upstream servers: when one of them stops answering, the others now take over within about a second. Upgrading is recommended for them.
+
 ### Fixed
 
 - **One silent upstream server could stop nearly all forwarded answers for 10 seconds**, although others were configured: queries waited 10 seconds for it, longer than clients do, and under load (1,500 queries per second in our test) they occupied every worker, so that some queries for local zones went unanswered too. Now another healthy server is asked as well after 1 second (a fifth of `resolution.timeout`, at least 200 ms), the first good answer is used, and new queries avoid a server while it is late. A server that takes longer than a second therefore causes some queries to be sent to two servers.
