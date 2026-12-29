@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.3] — 2026-12-29
+
+A single query or client could stop the answers to everyone: servers that do not answer kept all workers busy, and a configuration reload waited for every query in progress. Upgrading is recommended for everyone.
+
 ### Fixed
 
 - **A few queries per second for names whose DNS servers do not answer could stop all UDP answers**, those for local zones included: each such query occupied a worker for 5 to 20 seconds, and the number of workers was fixed (`udp_workers`, by default 4 per CPU core and socket). In our test with 8 workers, 10 queries per second from one client were enough. This affected servers with `resolution.recursive: true`, and forwarding ones whose upstream servers were all silent. The server now adds workers while its own ones wait. At most 4096 queries wait for other servers at the same time; further ones for names that are not cached get SERVFAIL at once.
