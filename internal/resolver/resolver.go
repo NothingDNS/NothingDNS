@@ -184,6 +184,9 @@ type Resolver struct {
 	// shuffleIdx provides deterministic, thread-safe shuffle for load distribution.
 	// Uses atomic increment to rotate the starting point, avoiding math/rand.
 	shuffleIdx uint64
+
+	// parallel counts the running attempts that maxParallelAttempts limits.
+	parallel atomic.Int32
 }
 
 // NewResolver creates a new iterative resolver.
@@ -736,8 +739,23 @@ func isLameResponse(resp *protocol.Message) bool {
 	}
 }
 
-// queryDelegation sends a non-recursive query to each nameserver in the
-// delegation until one responds with a usable answer.
+// nsAttemptDelay is how long a nameserver may take before the delegation's next
+// one is asked as well: half a second with the default timeout of 5.
+func nsAttemptDelay(timeout time.Duration) time.Duration {
+	return max(timeout/10, 200*time.Millisecond)
+}
+
+// maxParallelAttempts is how many nameservers may be asked beside another one
+// at the same time, over all resolutions. The first attempt of each is always
+// allowed. Without a limit, many queries for a zone with ten silent addresses
+// opened 30,000 sockets.
+const maxParallelAttempts = 2048
+
+// queryDelegation sends a non-recursive query to the nameservers of the
+// delegation until one responds with a usable answer: to the next one as soon
+// as an attempt fails, or beside it once nsAttemptDelay has passed. Waiting for
+// a silent server to time out used up the budget of the whole resolution, so
+// the working servers of the zone were never asked (F1029).
 func (r *Resolver) queryDelegation(ctx context.Context, name string, qtype uint16, deleg *delegation) (*protocol.Message, error) {
 	// Collect all available addresses
 	var addrs []string
@@ -760,41 +778,105 @@ func (r *Resolver) queryDelegation(ctx context.Context, name string, qtype uint1
 		addrs = rotated
 	}
 
-	var lastErr error
-	for _, addr := range addrs {
-		// Apply 0x20 encoding: randomize case of the query name per attempt
-		queryName := name
-		if r.config.Use0x20 {
-			queryName = Encode0x20(name)
+	type attempt struct {
+		addr string
+		resp *protocol.Message
+		err  error
+	}
+	done := make(chan attempt, len(addrs))
+	qctx, cancel := context.WithCancel(ctx)
+	next, running := 0, 0
+	start := func() {
+		if next == len(addrs) || ctx.Err() != nil {
+			return
 		}
-
-		qctx, cancel := context.WithTimeout(ctx, r.config.Timeout)
-		resp, err := r.sendQuery(qctx, queryName, qtype, addr)
+		beside := running > 0
+		if beside && r.parallel.Add(1) > maxParallelAttempts {
+			r.parallel.Add(-1)
+			return // tried again after the next delay or failure
+		}
+		addr := addrs[next]
+		next++
+		running++
+		go func() {
+			a := attempt{addr: addr, err: fmt.Errorf("resolver: query to %s panicked", addr)}
+			defer func() {
+				// The caller's recover does not cover this goroutine.
+				if p := recover(); p != nil {
+					a.err = fmt.Errorf("resolver: panic querying %s: %v", addr, p)
+				}
+				if beside {
+					r.parallel.Add(-1)
+				}
+				done <- a
+			}()
+			a.resp, a.err = r.askNameserver(qctx, name, qtype, addr)
+		}()
+	}
+	defer func() {
 		cancel()
-
-		if err != nil {
-			lastErr = err
-			continue
+		if running > 0 {
+			go func(n int) {
+				for range n {
+					if a := <-done; a.resp != nil {
+						a.resp.Release()
+					}
+				}
+			}(running)
 		}
+	}()
 
-		if resp == nil {
-			continue
-		}
-
-		// Verify 0x20 encoding: response must echo the exact query name
-		if r.config.Use0x20 {
-			if !verify0x20Response(queryName, resp) {
-				lastErr = fmt.Errorf("resolver: 0x20 verification failed from %s", addr)
-				continue
+	delay := nsAttemptDelay(r.config.Timeout)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	var lastErr error
+	start()
+	for running > 0 {
+		select {
+		case <-timer.C:
+			start()
+			timer.Reset(delay)
+		case a := <-done:
+			running--
+			if a.err == nil {
+				deleg.lastAddr = a.addr
+				return a.resp, nil
 			}
+			lastErr = a.err
+			start()
+			timer.Reset(delay)
 		}
-
-		deleg.lastAddr = addr
-		return resp, nil
+	}
+	if lastErr == nil {
+		lastErr = ctx.Err()
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no usable address")
 	}
 
 	return nil, fmt.Errorf("resolver: all nameservers failed for %s %s: %w",
 		name, protocol.TypeString(qtype), lastErr)
+}
+
+// askNameserver sends one query of queryDelegation to addr.
+func (r *Resolver) askNameserver(ctx context.Context, name string, qtype uint16, addr string) (*protocol.Message, error) {
+	// Apply 0x20 encoding: randomize case of the query name per attempt
+	queryName := name
+	if r.config.Use0x20 {
+		queryName = Encode0x20(name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.config.Timeout)
+	defer cancel()
+	resp, err := r.sendQuery(ctx, queryName, qtype, addr)
+	if err != nil {
+		return nil, err
+	}
+	// Verify 0x20 encoding: response must echo the exact query name
+	if r.config.Use0x20 && !verify0x20Response(queryName, resp) {
+		resp.Release()
+		return nil, fmt.Errorf("resolver: 0x20 verification failed from %s", addr)
+	}
+	return resp, nil
 }
 
 // sendQuery builds and sends a non-recursive query (RD=0) to addr.
@@ -1635,6 +1717,9 @@ func (t *StdioTransport) QueryContext(ctx context.Context, msg *protocol.Message
 	// Try UDP first
 	resp, err := t.queryUDP(ctx, msg, addr)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err // no time left, or another server has answered
+		}
 		// Fall back to TCP
 		return t.queryTCP(ctx, msg, addr)
 	}
@@ -1654,7 +1739,7 @@ func (t *StdioTransport) queryUDP(ctx context.Context, msg *protocol.Message, ad
 		return nil, fmt.Errorf("resolver: pack UDP: %w", err)
 	}
 
-	conn, err := net.DialTimeout("udp", addr, t.dialer.Timeout)
+	conn, err := t.dialer.DialContext(ctx, "udp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -1667,6 +1752,8 @@ func (t *StdioTransport) queryUDP(ctx context.Context, msg *protocol.Message, ad
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
+	// Ends a read when the query is cancelled before its deadline.
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
 
 	if _, err := writePacket(conn, buf[:n]); err != nil {
 		return nil, fmt.Errorf("resolver: UDP write: %w", err)
@@ -1724,7 +1811,7 @@ func (t *StdioTransport) queryTCP(ctx context.Context, msg *protocol.Message, ad
 		return nil, fmt.Errorf("resolver: pack TCP: %w", err)
 	}
 
-	conn, err := net.DialTimeout("tcp", addr, t.dialer.Timeout)
+	conn, err := t.dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -1737,6 +1824,8 @@ func (t *StdioTransport) queryTCP(ctx context.Context, msg *protocol.Message, ad
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
+	// Ends a read when the query is cancelled before its deadline.
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
 
 	// 2-byte length prefix
 	lenBuf := make([]byte, 2)

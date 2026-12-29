@@ -212,6 +212,17 @@ upstream:
     - 9.9.9.9:53
 ```
 
+### "4096 queries are waiting for other DNS servers"
+
+So many queries wait for servers that do not answer that further ones for names
+that are not cached get SERVFAIL (EDE 14) at once. Local zones and cached names
+are still answered. Expect up to about 300 MB of memory for the waiting queries.
+
+- All names affected: check the network and the `upstream.servers`.
+- One domain affected: look in the log for the name that keeps failing, often
+  random subdomains sent by one client. Refuse that client with `acl` or lower
+  `server.udp_rate_per_ip` (default 100 queries per second, client and socket).
+
 ### NXDOMAIN for Valid Domains
 
 **Diagnosis**:

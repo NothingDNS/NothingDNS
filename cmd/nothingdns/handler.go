@@ -47,6 +47,7 @@ func logErrorf(format string, args ...interface{}) {
 
 // integratedHandler is the DNS request handler that uses all components.
 type integratedHandler struct {
+	lookups       lookupLimit // see limitLookups
 	config        *config.Config
 	runtimeMu     sync.RWMutex
 	logger        *util.Logger

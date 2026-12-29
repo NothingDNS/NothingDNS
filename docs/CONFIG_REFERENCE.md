@@ -98,7 +98,7 @@ DNS dinleyicileri ve yönetim arayüzleri.
 | `bind` | `[]string` | `["0.0.0.0", "::"]` | hayır | Dinleme adresleri (IPv4 + IPv6) |
 | `port` | int | `53` | hayır | UDP/TCP DNS portu |
 | `udp_bind` / `tcp_bind` | `[]string` | `bind` | hayır | UDP ya da TCP için ayrı dinleme adresleri |
-| `udp_workers` | int | `0` (auto: NumCPU\*4) | hayır | UDP worker sayısı |
+| `udp_workers` | int | `0` (auto: NumCPU\*4) | hayır | Soket başına UDP worker sayısı. Worker'lar başka sunucuların yanıtını beklerken geçici worker eklenir (soket başına en çok 4096). Aynı anda en çok 4096 sorgu başka sunucuları bekler; fazlası, önbellekte yoksa hemen SERVFAIL alır |
 | `udp_listeners` | int | `0` (auto) | hayır | Adres başına `SO_REUSEPORT` UDP soket sayısı. `0` = otomatik: en az 4 CPU'lu Linux'ta 4, aksi halde 1; `1` tek soketi zorlar. İstemci başına sınır (`udp_rate_per_ip`) soket başınadır |
 | `tcp_workers` | int | `0` (auto: NumCPU\*2) | hayır | TCP worker sayısı |
 | `tls.enabled` | bool | `false` | hayır (DoT dinleyicisi yalnızca başlangıçta açılır/kapatılır) | DoT (DNS over TLS) etkinleştir |

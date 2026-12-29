@@ -26,6 +26,14 @@ const (
 	// UDPWorkerMultiplier determines how many workers per CPU core.
 	UDPWorkerMultiplier = 4
 
+	// UDPMaxWaiting is how many workers one UDP socket adds at most while its
+	// own ones are held by queries that wait for other servers.
+	UDPMaxWaiting = 4096
+
+	// udpStallCheck is how long queries may stay queued before the server
+	// looks whether its workers still make progress.
+	udpStallCheck = 5 * time.Millisecond
+
 	// UDPReadBufferSize is the size of the read buffer for UDP sockets.
 	UDPReadBufferSize = 4096
 
@@ -139,6 +147,13 @@ type UDPServer struct {
 	handler Handler
 	conn    UDPConn
 	workers int
+
+	// Extra workers (F1030): see checkStall.
+	handled    atomic.Uint64 // requests taken from the queue and finished
+	extra      atomic.Int32  // extra workers running
+	stallArmed atomic.Bool   // a checkStall is due
+	spawnMu    sync.Mutex    // guards stopped against wg.Add
+	stopped    bool
 
 	// Context and lifecycle
 	ctx    context.Context
@@ -260,6 +275,9 @@ func (s *UDPServer) Serve() error {
 
 	// Wait for the reader to stop sending on requestChan.
 	readerWg.Wait()
+	s.spawnMu.Lock()
+	s.stopped = true
+	s.spawnMu.Unlock()
 
 	// Now safe to close - workers will drain and exit.
 	close(requestChan)
@@ -293,7 +311,7 @@ type udpRequest struct {
 }
 
 // reader reads packets from the UDP socket and dispatches to workers.
-func (s *UDPServer) reader(requestChan chan<- *udpRequest, readerWg *sync.WaitGroup) {
+func (s *UDPServer) reader(requestChan chan *udpRequest, readerWg *sync.WaitGroup) {
 	defer readerWg.Done()
 
 	for {
@@ -348,6 +366,7 @@ func (s *UDPServer) reader(requestChan chan<- *udpRequest, readerWg *sync.WaitGr
 			s.bufferPool.Put(bufPtr)
 			return
 		}
+		s.watchQueue(requestChan)
 	}
 }
 
@@ -356,10 +375,62 @@ func (s *UDPServer) worker(requestChan <-chan *udpRequest) {
 	defer s.wg.Done()
 
 	for req := range requestChan {
-		s.handleRequest(req)
-		// Return buffer to pool
-		bufPtr := &req.data
-		s.bufferPool.Put(bufPtr)
+		s.work(req)
+	}
+}
+
+func (s *UDPServer) work(req *udpRequest) {
+	s.handleRequest(req)
+	// Return buffer to pool
+	bufPtr := &req.data
+	s.bufferPool.Put(bufPtr)
+	s.handled.Add(1)
+}
+
+// watchQueue has checkStall look at the queue soon if requests are left in it.
+func (s *UDPServer) watchQueue(requestChan <-chan *udpRequest) {
+	if len(requestChan) > 0 && s.stallArmed.CompareAndSwap(false, true) {
+		before := s.handled.Load()
+		time.AfterFunc(udpStallCheck, func() { s.checkStall(requestChan, before) })
+	}
+}
+
+// checkStall adds workers for the queued requests if the workers wait rather
+// than work. A query for another server's data holds its worker until that
+// server answers or times out; with a fixed pool a few queries per second for
+// names whose servers are silent kept all workers, and nobody got an answer,
+// not even from local zones (F1030). A queue that is long because the CPU is
+// busy still moves, and gets no more workers.
+func (s *UDPServer) checkStall(requestChan <-chan *udpRequest, before uint64) {
+	if s.handled.Load()-before < uint64(s.workers) {
+		s.spawnMu.Lock()
+		for n := len(requestChan); n > 0 && !s.stopped && s.extra.Load() < UDPMaxWaiting; n-- {
+			s.extra.Add(1)
+			s.wg.Add(1)
+			go s.extraWorker(requestChan)
+		}
+		s.spawnMu.Unlock()
+	}
+	s.stallArmed.Store(false)
+	if s.ctx.Err() == nil {
+		s.watchQueue(requestChan)
+	}
+}
+
+// extraWorker processes queued requests until none is left.
+func (s *UDPServer) extraWorker(requestChan <-chan *udpRequest) {
+	defer s.wg.Done()
+	defer s.extra.Add(-1)
+	for {
+		select {
+		case req, ok := <-requestChan:
+			if !ok {
+				return
+			}
+			s.work(req)
+		default:
+			return
+		}
 	}
 }
 

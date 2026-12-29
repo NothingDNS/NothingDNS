@@ -326,6 +326,7 @@ slave_zones:
 - Iterative resolution: root → TLD → authoritative
 - QNAME minimization (RFC 7816) — send minimal labels per hop
 - Glue record handling
+- A nameserver that has not answered after a tenth of `resolution.timeout` (at least 200 ms) is joined by the next one of the zone; the first good answer is used
 - CNAME chain following
 - DNAME substitution (RFC 6672)
 
@@ -1437,7 +1438,8 @@ monitoring threshold, lower than the goals here.
   lock, and LRU promotion is probabilistic so most hits never take the write lock
 - UDP: one socket per bind address (created with `SO_REUSEPORT` where the
   platform has it), a reader goroutine and a worker pool of `NumCPU × 4` per
-  socket; no `recvmmsg` batching
+  socket, joined by extra workers (at most 4096) while queries that wait for
+  other servers hold the pool; no `recvmmsg` batching
 - `server.udp_listeners` (extra `SO_REUSEPORT` sockets per address) scales UDP
   reads on a multi-core Linux host: about +50% in the local flood at 4
   listeners, nothing further beyond that. Unset (0) means auto: 4 on Linux with

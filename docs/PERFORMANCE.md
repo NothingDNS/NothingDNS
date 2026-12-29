@@ -241,6 +241,8 @@ server:
 
 The defaults fit most machines; change them only with a measurement:
 - More workers = better concurrency but more context switching
+- Queries that wait for other DNS servers need no larger `udp_workers`: the
+  server adds workers while its own ones wait
 
 ### Upstream Tuning
 

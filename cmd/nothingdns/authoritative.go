@@ -824,6 +824,10 @@ func (h *integratedHandler) resolveExternalCNAMETarget(w server.ResponseWriter, 
 		return nil
 	}
 	if h.resolver != nil || h.upstream != nil || h.loadBalancer != nil {
+		if !h.lookups.begin() {
+			return nil
+		}
+		defer h.lookups.end()
 		targetNameParsed, err := protocol.ParseName(targetName)
 		if err != nil {
 			return nil

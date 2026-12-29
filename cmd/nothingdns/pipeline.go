@@ -289,8 +289,8 @@ func NewPipeline(h *integratedHandler) *Pipeline {
 	p.AppendStage(nsecCacheStage(h))
 	p.AppendStage(authoritativeOnlyStage(h))
 	p.AppendStage(recursionRefusedStage(h))
-	p.AppendStage(resolverStage(h))
-	p.AppendStage(upstreamStage(h))
+	p.AppendStage(limitLookups(h, resolverStage(h)))
+	p.AppendStage(limitLookups(h, upstreamStage(h)))
 	p.AppendStage(noUpstreamStage(h))
 	return p
 }
