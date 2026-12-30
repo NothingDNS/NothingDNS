@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.5] — 2026-12-30
+
+Secondaries now load zones from BIND with its default settings, and many zones at once. Encrypted DNS connections (DoT, DoQ, DoWS) no longer wait for one slow query, and a shutdown no longer waits for other servers. Upgrading is recommended for everyone, above all for secondaries.
+
 ### Fixed
 
 - **DNS over TLS: one name whose servers do not answer held back every other answer on the same connection**, by about 5 seconds for each such name. Phones ("Private DNS") and systemd-resolved send all their queries over one connection, so all their lookups waited. Up to 16 queries per connection are now answered at the same time, as over TCP, and answers can arrive in a different order than the queries (RFC 7766, RFC 7858). DNS over WebSocket had the same fault and works the same way now.
