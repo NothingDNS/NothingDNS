@@ -21,7 +21,6 @@ Fixes for zone files, the configuration parser, `dnsctl`, the dashboard and the 
 - **`dnsctl dig` showed the wrong status for extended response codes** (BADVERS, BADCOOKIE), printed the EDNS record as an ordinary one, and always showed the class `IN`.
 - **`dnsctl dnssec keys` showed no key tag and no KSK/ZSK flags.** Large counters are no longer printed as `1e+06`.
 - **`dnsctl cache flush ""` emptied the whole cache**, for example in a script with an unset variable. It is an error now, and so are extra arguments to `dnsctl record remove`, which were ignored.
-- **Cluster: a Raft command above 64 MiB was written to the log, and the node then refused to start.** It is rejected now.
 - **Dashboard**: the 10-second limit of a request did not cover the reading of the response, and the warning about a network open to everyone was missing for `192.0.2.1/0` and similar spellings.
 - **Go SDK: `Zones.PTRBulk` without `Preview` wrote the records**, although its documentation and the other SDKs preview by default. **Set `Preview` to `false` to write them.**
 - **C#, Go, Python and TypeScript SDKs**: the timeout covers the whole response, errors keep the HTTP status if the response is cut off, unexpected responses give an SDK error, and base URLs, queries and headers are handled more strictly.
