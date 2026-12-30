@@ -211,11 +211,11 @@ func TestPTRBulkPreviewWireKeysAndDecoding(t *testing.T) {
 	wantEqual(t, "request body", bodyJSON(t, m.last()),
 		`{"addA":false,"cidr":"192.0.2.0/24","pattern":"host-[A]-[B]-[C]-[D].example.com","preview":true}`)
 
-	// Without options only cidr and pattern travel; nil pointers are omitted.
+	// Without options the SDK must request a preview to prevent writes.
 	_, err = c.Zones.PTRBulk(ctx, "2.0.192.in-addr.arpa", "192.0.2.0/24", "host-[A]-[B]-[C]-[D].example.com", nil)
 	wantNoError(t, err)
 	wantEqual(t, "request body without options", bodyJSON(t, m.last()),
-		`{"cidr":"192.0.2.0/24","pattern":"host-[A]-[B]-[C]-[D].example.com"}`)
+		`{"cidr":"192.0.2.0/24","pattern":"host-[A]-[B]-[C]-[D].example.com","preview":true}`)
 }
 
 func TestPTR6LookupSendsIPQueryParam(t *testing.T) {

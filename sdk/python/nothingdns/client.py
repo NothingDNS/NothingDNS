@@ -26,7 +26,15 @@ import os
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from . import models as m
-from ._http import DEFAULT_BASE_URL, DEFAULT_TIMEOUT, Transport, drop_none, message_of
+from ._http import (
+    DEFAULT_BASE_URL,
+    DEFAULT_TIMEOUT,
+    Transport,
+    drop_none,
+    message_of,
+    model_list,
+    object_of,
+)
 from .auth import AuthResource
 from .errors import NothingDNSValidationError
 
@@ -41,13 +49,6 @@ class _Namespace:
 
     def __init__(self, transport: Transport) -> None:
         self._t = transport
-
-    def _models(self, payload: Any, key: Optional[str], model: Any) -> List[Any]:
-        """Map a JSON array (optionally nested under *key*) into models."""
-        items = payload.get(key) if key and isinstance(payload, dict) else payload
-        if not isinstance(items, list):
-            raise NothingDNSValidationError("NothingDNS returned an unexpected list payload")
-        return [model.from_dict(item) for item in items]
 
 
 class ZonesResource(_Namespace):
@@ -96,6 +97,8 @@ class ZonesResource(_Namespace):
                 subdomain of an existing zone).
             NothingDNSValidationError: when *nameservers* is empty.
         """
+        if isinstance(nameservers, str):
+            nameservers = [nameservers] if nameservers else []
         if not nameservers:
             raise NothingDNSValidationError("nameservers must contain at least one hostname")
         return message_of(
@@ -210,7 +213,12 @@ class ZonesResource(_Namespace):
             One entry per zone this node serves as a secondary, with the
             master address, serial, status and record count.
         """
-        return self._models(self._t.get("/api/v1/zones/transfers"), "slave_zones", m.SlaveZone)
+        return model_list(
+            self._t.get("/api/v1/zones/transfers"),
+            "slave_zones",
+            m.SlaveZone.from_dict,
+            allow_null=True,
+        )
 
     def list_records(self, zone: str, *, name: Optional[str] = None) -> m.RecordList:
         """List records in a zone (operator+).
@@ -440,7 +448,7 @@ class ConfigResource(_Namespace):
             The merged config as plain nested dicts. Secrets are replaced with
             a redaction marker by the server.
         """
-        return self._t.get("/api/v1/config")
+        return object_of(self._t.get("/api/v1/config"))
 
     def reload(self) -> str:
         """Re-read the YAML config file without dropping the listener (admin only)."""
@@ -621,6 +629,8 @@ class ACLResource(_Namespace):
         Returns:
             The stored list as the server returned it.
         """
+        if isinstance(networks, str):
+            networks = [networks]
         return m.RecursionAllowList.from_dict(
             self._t.put("/api/v1/acl/recursion", json={"networks": list(networks)})
         )
@@ -658,7 +668,12 @@ class BlocklistsResource(_Namespace):
             One entry per source with its type, enabled flag and the number
             of domains it contributes.
         """
-        return self._models(self._t.get("/api/v1/blocklists/sources"), None, m.BlocklistSource)
+        return model_list(
+            self._t.get("/api/v1/blocklists/sources"),
+            None,
+            m.BlocklistSource.from_dict,
+            allow_null=True,
+        )
 
     def toggle(self) -> str:
         """Flip blocklist filtering on/off globally (admin only).
@@ -813,7 +828,9 @@ class ClusterResource(_Namespace):
 
     def nodes(self) -> List[m.ClusterNode]:
         """List every node known to the gossip layer (operator+)."""
-        return self._models(self._t.get("/api/v1/cluster/nodes"), "nodes", m.ClusterNode)
+        return model_list(
+            self._t.get("/api/v1/cluster/nodes"), "nodes", m.ClusterNode.from_dict, allow_null=True
+        )
 
     def join(self, seed_address: str) -> str:
         """Join a cluster through a seed node (admin only).
@@ -850,11 +867,15 @@ class DashboardResource(_Namespace):
         Event fields are camelCase (``clientIp``, ``queryType``, …) — this
         endpoint differs from the rest of the API, which is snake_case.
         """
-        return self._models(self._t.get("/api/dashboard/queries"), None, m.QueryEvent)
+        return model_list(
+            self._t.get("/api/dashboard/queries"), None, m.QueryEvent.from_dict, allow_null=True
+        )
 
     def zones(self) -> List[m.Zone]:
         """Return the dashboard zone summary (operator+)."""
-        return self._models(self._t.get("/api/dashboard/zones"), None, m.Zone)
+        return model_list(
+            self._t.get("/api/dashboard/zones"), None, m.Zone.from_dict, allow_null=True
+        )
 
 
 class MetricsResource(_Namespace):
@@ -1030,7 +1051,7 @@ class NothingDNSClient:
 
         Useful to detect server capabilities this SDK version predates.
         """
-        return self._transport.get("/api/openapi.json")
+        return object_of(self._transport.get("/api/openapi.json"))
 
 
 def from_env(**overrides: Any) -> NothingDNSClient:
@@ -1045,8 +1066,9 @@ def from_env(**overrides: Any) -> NothingDNSClient:
     """
     kwargs: Dict[str, Any] = {
         "base_url": os.environ.get("NOTHINGDNS_URL", DEFAULT_BASE_URL),
-        "timeout": float(os.environ.get("NOTHINGDNS_TIMEOUT", DEFAULT_TIMEOUT)),
     }
+    if "timeout" not in overrides:
+        kwargs["timeout"] = float(os.environ.get("NOTHINGDNS_TIMEOUT", DEFAULT_TIMEOUT))
     token = os.environ.get("NOTHINGDNS_TOKEN")
     if token:
         kwargs["token"] = token

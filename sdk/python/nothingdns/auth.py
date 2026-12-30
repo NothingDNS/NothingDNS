@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import List, Optional, Sequence
 
 from . import models as m
-from ._http import Transport, message_of
+from ._http import Transport, message_of, model_list
 from .errors import NothingDNSValidationError
 
 # Roles a user account can hold, ordered viewer < operator < admin.
@@ -146,14 +146,14 @@ class AuthResource:
         Returns:
             The role table; the order mirrors the server's own listing.
         """
-        return _models(self._t.get("/api/v1/auth/roles"), "roles", m.Role)
+        return model_list(self._t.get("/api/v1/auth/roles"), "roles", m.Role.from_dict)
 
     def list_users(self) -> List[m.User]:
         """List every user account (operator+).
 
         Passwords are never returned by the API.
         """
-        return _models(self._t.get("/api/v1/auth/users"), None, m.User)
+        return model_list(self._t.get("/api/v1/auth/users"), None, m.User.from_dict)
 
     def create_user(self, username: str, password: str, role: str = "viewer") -> m.User:
         """Create a user account (admin only).
@@ -227,14 +227,6 @@ class AuthResource:
             The server's confirmation message.
         """
         return message_of(self._t.delete(f"/api/v1/auth/users/{self._t.escape(username)}"))
-
-
-def _models(payload: object, key: Optional[str], model: type) -> List[object]:
-    """Map a JSON array (optionally nested under *key*) into model instances."""
-    items = payload.get(key) if key and isinstance(payload, dict) else payload
-    if not isinstance(items, list):
-        raise NothingDNSValidationError("NothingDNS returned an unexpected list payload")
-    return [model.from_dict(item) for item in items]
 
 
 def list_roles(transport: Transport) -> Sequence[m.Role]:

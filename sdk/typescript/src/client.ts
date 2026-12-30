@@ -67,6 +67,17 @@ import type {
 } from './models.js';
 import { Transport, dropNone, escapeSegment, messageOf, type TransportOptions } from './transport.js';
 
+function requireObject(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new NothingDNSValidationError('Expected a JSON object');
+  }
+  return value as Record<string, unknown>;
+}
+
+function decodeRows<T>(rows: unknown, decode: (row: unknown) => T): T[] {
+  return Array.isArray(rows) ? rows.map(row => decode(requireObject(row))) : [];
+}
+
 /** Log levels accepted by {@link ConfigResource.setLogging}. */
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'warning', 'error', 'fatal'] as const;
 
@@ -180,7 +191,8 @@ export class ZonesResource {
    *   is absent.
    */
   async updateSOA(zone: string, update: SOAUpdate): Promise<SOA> {
-    const body = dropNone({ ...update });
+    const { mname, rname, ttl, refresh, retry, expire, minimum } = update;
+    const body = dropNone({ mname, rname, ttl, refresh, retry, expire, minimum });
     if (Object.keys(body).length === 0) {
       throw new NothingDNSValidationError('updateSOA needs at least one SOA field');
     }
@@ -204,7 +216,7 @@ export class ZonesResource {
   /** List secondary (slave) zones and their transfer state (operator+). */
   async transfers(): Promise<SlaveZone[]> {
     const json = await this.t.get<{ slave_zones?: unknown }>('/api/v1/zones/transfers');
-    return Array.isArray(json?.slave_zones) ? json.slave_zones.map(slaveZoneFromJson) : [];
+    return decodeRows(json?.slave_zones, slaveZoneFromJson);
   }
 
   /**
@@ -415,7 +427,7 @@ export class ConfigResource {
 
   /** Effective configuration with secrets redacted (operator+). */
   async get(): Promise<Record<string, unknown>> {
-    return this.t.get<Record<string, unknown>>('/api/v1/config');
+    return requireObject(await this.t.get('/api/v1/config'));
   }
 
   /** Re-read the YAML config file without dropping the listener (admin only). */
@@ -588,7 +600,7 @@ export class BlocklistsResource {
   /** List every configured blocklist source (operator+). */
   async sources(): Promise<BlocklistSource[]> {
     const json = await this.t.get<unknown[]>('/api/v1/blocklists/sources');
-    return Array.isArray(json) ? json.map(internalMappers.blocklistSourceFromJson) : [];
+    return decodeRows(json, internalMappers.blocklistSourceFromJson);
   }
 
   /** Flip blocklist filtering on/off globally (admin only). */
@@ -738,7 +750,7 @@ export class ClusterResource {
   /** List every node known to the gossip layer (operator+). */
   async nodes(): Promise<ClusterNode[]> {
     const json = await this.t.get<{ nodes?: unknown }>('/api/v1/cluster/nodes');
-    return Array.isArray(json?.nodes) ? json.nodes.map(internalMappers.clusterNodeFromJson) : [];
+    return decodeRows(json?.nodes, internalMappers.clusterNodeFromJson);
   }
 
   /**
@@ -780,13 +792,13 @@ export class DashboardResource {
    */
   async queries(): Promise<QueryEvent[]> {
     const json = await this.t.get<unknown[]>('/api/dashboard/queries');
-    return Array.isArray(json) ? json.map(internalMappers.queryEventFromJson) : [];
+    return decodeRows(json, internalMappers.queryEventFromJson);
   }
 
   /** The dashboard zone summary (operator+). */
   async zones(): Promise<Zone[]> {
     const json = await this.t.get<unknown[]>('/api/dashboard/zones');
-    return Array.isArray(json) ? json.map(zoneFromJson) : [];
+    return decodeRows(json, zoneFromJson);
   }
 }
 
@@ -940,7 +952,7 @@ export class NothingDNSClient {
    * Useful to detect server capabilities this SDK version predates.
    */
   async openapiSpec(): Promise<Record<string, unknown>> {
-    return this.transport.get<Record<string, unknown>>('/api/openapi.json');
+    return requireObject(await this.transport.get('/api/openapi.json'));
   }
 }
 

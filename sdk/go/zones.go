@@ -53,8 +53,8 @@ type AddRecordOptions struct {
 	TTL *int
 }
 
-// PTRBulkOptions tunes Zones.PTRBulk. A nil field is omitted; Preview defaults
-// to true on the server, so set it explicitly to apply changes.
+// PTRBulkOptions tunes Zones.PTRBulk. Preview defaults to true in the SDK.
+// Set Preview explicitly to false to apply changes.
 type PTRBulkOptions struct {
 	// Override replaces records that already exist instead of skipping them.
 	Override *bool
@@ -345,6 +345,11 @@ func (s *ZonesService) PTRBulk(ctx context.Context, zone, cidr, pattern string, 
 		body.Overide = opts.Override
 		body.AddA = opts.AddA
 		body.Preview = opts.Preview
+	}
+	// An omitted preview flag on the server applies the changes.
+	if body.Preview == nil {
+		preview := true
+		body.Preview = &preview
 	}
 	var out PTRBulkResponse
 	if err := s.t.doJSON(ctx, "POST", "/api/v1/zones/"+s.t.escape(zone)+"/ptr-bulk", nil, body, &out); err != nil {

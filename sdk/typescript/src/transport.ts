@@ -53,7 +53,11 @@ export function messageOf(payload: unknown): string {
 
 /** Percent-encode one path segment (zone names, source ids, usernames). */
 export function escapeSegment(value: string | number): string {
-  return encodeURIComponent(String(value));
+  try {
+    return encodeURIComponent(String(value));
+  } catch (cause) {
+    throw new NothingDNSValidationError('Invalid path segment', cause);
+  }
 }
 
 /** Build a query string, skipping `undefined`/`null` values. */
@@ -81,6 +85,9 @@ export class Transport {
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
     this.token = options.token ?? null;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    if (!Number.isFinite(this.timeoutMs) || this.timeoutMs < 0 || this.timeoutMs > 0x7fffffff) {
+      throw new NothingDNSValidationError('timeoutMs must be between 0 and 2147483647');
+    }
     this.extraHeaders = options.headers ?? {};
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.signal = options.signal;
@@ -102,10 +109,10 @@ export class Transport {
   }
 
   private buildHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      ...this.extraHeaders,
-    };
+    const headers = { ...this.extraHeaders };
+    if (!Object.keys(headers).some(key => key.toLowerCase() === 'accept')) {
+      headers.Accept = 'application/json';
+    }
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     return headers;
   }
@@ -136,40 +143,69 @@ export class Transport {
       expectJson?: boolean;
     } = {},
   ): Promise<T> {
-    const url = `${this.baseUrl}${path}${buildQuery(options.query)}`;
+    const query = buildQuery(options.query);
+    const fragment = path.indexOf('#');
+    const prefix = fragment < 0 ? path : path.slice(0, fragment);
+    const suffix = fragment < 0 ? '' : path.slice(fragment);
+    const join = !prefix.includes('?') ? '?' : /[?&]$/.test(prefix) ? '' : '&';
+    const url = this.baseUrl + prefix + (query ? join + query.slice(1) : '') + suffix;
+    const headers = this.buildHeaders();
+    let body: string | undefined;
+    if (options.body !== undefined) {
+      try {
+        body = JSON.stringify(options.body, (_, value: unknown) => {
+          if (typeof value === 'number' && !Number.isFinite(value)) {
+            throw new TypeError('JSON numbers must be finite');
+          }
+          return value;
+        });
+        if (body === undefined) throw new TypeError('Body has no JSON representation');
+      } catch (cause) {
+        throw new NothingDNSValidationError('Could not encode JSON request body', cause);
+      }
+      if (!Object.keys(headers).some(key => key.toLowerCase() === 'content-type')) {
+        headers['Content-Type'] = 'application/json';
+      }
+    }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    // Node 18 releases before AbortSignal.any need explicit forwarding.
+    const cancel = () => controller.abort(this.signal?.reason);
+    if (this.signal?.aborted) cancel();
+    else this.signal?.addEventListener('abort', cancel, { once: true });
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      if (!controller.signal.aborted) {
+        timedOut = true;
+        controller.abort();
+      }
+    }, this.timeoutMs);
 
     try {
-      let response: Response;
+      let text: string;
       try {
-        response = await this.fetchImpl(url, {
+        const response = await this.fetchImpl(url, {
           method,
-          headers: this.buildHeaders(),
-          body: options.body === undefined ? undefined : JSON.stringify(options.body),
-          signal: this.signal
-            ? AbortSignal.any([controller.signal, this.signal])
-            : controller.signal,
+          headers,
+          body,
+          signal: controller.signal,
         });
+        if (!response.ok) throw await apiErrorFrom(response);
+        text = await response.text();
       } catch (cause) {
-        if (cause instanceof Error && cause.name === 'AbortError') {
+        if (cause instanceof NothingDNSApiError) throw cause;
+        if (timedOut) {
           throw new NothingDNSConnectionError(
             `NothingDNS request to ${url} timed out after ${this.timeoutMs} ms`,
             cause,
           );
         }
+        if (this.signal?.aborted) {
+          throw new NothingDNSConnectionError(`NothingDNS request to ${url} was cancelled`, cause);
+        }
         throw new NothingDNSConnectionError(`Could not reach NothingDNS at ${url}`, cause);
       }
 
-      if (!response.ok) {
-        throw await apiErrorFrom(response);
-      }
-
-      if (options.raw) {
-        return (await response.text()) as unknown as T;
-      }
-      const text = await response.text();
-      if (!text) return undefined as unknown as T;
+      if (options.raw) return text as unknown as T;
       try {
         return JSON.parse(text) as T;
       } catch (cause) {
@@ -179,12 +215,13 @@ export class Transport {
           return undefined as unknown as T;
         }
         throw new NothingDNSValidationError(
-          `NothingDNS returned a non-JSON body for ${method} ${url}: ${text.slice(0, 200)}`,
+          `NothingDNS returned a non-JSON body for ${method} ${url}: ${truncate(text, 200)}`,
           cause,
         );
       }
     } finally {
       clearTimeout(timeout);
+      this.signal?.removeEventListener('abort', cancel);
     }
   }
 
@@ -213,14 +250,23 @@ async function apiErrorFrom(response: Response): Promise<NothingDNSApiError> {
   if (text) {
     try {
       const decoded: unknown = JSON.parse(text);
-      if (typeof decoded === 'object' && decoded !== null) {
+      if (typeof decoded === 'object' && decoded !== null && !Array.isArray(decoded)) {
         payload = decoded as Record<string, unknown>;
-        const reported = payload.error ?? payload.message;
+        const reported = typeof payload.error === 'string' && payload.error ? payload.error : payload.message;
         if (typeof reported === 'string' && reported) message = reported;
+      } else {
+        message = truncate(text, 500);
       }
     } catch {
-      message = text.slice(0, 500);
+      message = truncate(text, 500);
     }
   }
   return new NothingDNSApiError(response.status, message, payload);
+}
+
+
+function truncate(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const last = text.charCodeAt(limit - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit);
 }

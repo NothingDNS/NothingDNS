@@ -8,7 +8,7 @@ describe *what* to call; the transport decides *how* the request is made.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, Optional, Union
+from typing import Any, Callable, Dict, Mapping, Optional, TypeVar, Union
 from urllib.parse import quote, urlencode
 
 import requests
@@ -30,7 +30,38 @@ def drop_none(payload: Mapping[str, Any]) -> Dict[str, Any]:
 
 def message_of(payload: Any) -> str:
     """Extract the server's plain acknowledgement ``message`` from a body."""
-    return payload.get("message", "") if isinstance(payload, dict) else ""
+    message = payload.get("message") if isinstance(payload, dict) else None
+    return message if isinstance(message, str) else ""
+
+
+def object_of(payload: Any) -> dict[str, Any]:
+    """Require a JSON object for unstructured documents."""
+    if not isinstance(payload, dict):
+        raise NothingDNSValidationError("NothingDNS returned an unexpected object payload")
+    return payload
+
+
+_T = TypeVar("_T")
+
+
+def model_list(
+    payload: Any,
+    key: str | None,
+    decode: Callable[[dict[str, Any]], _T],
+    *,
+    allow_null: bool = False,
+) -> list[_T]:
+    """Validate the envelope and each row before applying model defaults."""
+    items = payload
+    if key is not None:
+        if not isinstance(payload, dict) or key not in payload:
+            raise NothingDNSValidationError("NothingDNS returned an unexpected list payload")
+        items = payload[key]
+    if items is None and allow_null:  # Go nil slice
+        return []
+    if not isinstance(items, list):
+        raise NothingDNSValidationError("NothingDNS returned an unexpected list payload")
+    return [decode(object_of(item)) for item in items]
 
 
 def api_error(response: "requests.Response") -> NothingDNSApiError:
@@ -47,7 +78,9 @@ def api_error(response: "requests.Response") -> NothingDNSApiError:
         decoded = None
     if isinstance(decoded, dict):
         payload = decoded
-        reported = decoded.get("error") or decoded.get("message")
+        reported = decoded.get("error")
+        if not isinstance(reported, str) or not reported:
+            reported = message_of(decoded)
         if isinstance(reported, str) and reported:
             text = reported
     else:
@@ -55,6 +88,10 @@ def api_error(response: "requests.Response") -> NothingDNSApiError:
         if body:
             text = body[:500]
     return NothingDNSApiError(response.status_code, text, payload)
+
+
+def _invalid_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON number: {value}")
 
 
 class Transport:
@@ -162,11 +199,22 @@ class Transport:
             NothingDNSConnectionError: The server could not be reached.
             NothingDNSValidationError: A 2xx body was not valid JSON.
         """
-        url = f"{self.base_url}{path}{self.query(params)}"
+        url = f"{self.base_url}{path}"
         try:
             response = self.session.request(
-                method, url, json=json, headers=self._headers(), timeout=self.timeout
+                method,
+                url,
+                params=self.query(params)[1:] or None,
+                json=json,
+                headers=self._headers(),
+                timeout=self.timeout,
             )
+        except (
+            requests.exceptions.InvalidHeader,
+            requests.exceptions.InvalidJSONError,
+            TypeError,
+        ) as exc:
+            raise NothingDNSValidationError(f"Invalid request data: {exc}") from exc
         except requests.RequestException as exc:
             raise NothingDNSConnectionError(
                 f"Could not reach NothingDNS at {url}: {exc}", cause=exc
@@ -177,10 +225,10 @@ class Transport:
 
         if raw:
             return response.text
-        if not response.content:
+        if not expect_json and not response.content:
             return None
         try:
-            return response.json()
+            return response.json(parse_constant=_invalid_constant)
         except ValueError as exc:
             if expect_json:
                 raise NothingDNSValidationError(

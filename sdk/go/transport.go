@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -107,6 +110,10 @@ func buildQuery(params map[string]any) string {
 			values.Set(k, strconv.Itoa(typed))
 		case int64:
 			values.Set(k, strconv.FormatInt(typed, 10))
+		case int8, int16, int32, uint, uint8, uint16, uint32, uint64:
+			values.Set(k, fmt.Sprint(typed))
+		case float32:
+			values.Set(k, strconv.FormatFloat(float64(typed), 'f', -1, 32))
 		case float64:
 			values.Set(k, strconv.FormatFloat(typed, 'f', -1, 64))
 		default:
@@ -161,11 +168,11 @@ func (t *Transport) do(ctx context.Context, method, path string, query map[strin
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, &ErrConnectionError{URL: fullURL, Err: err}
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, apiError(resp.StatusCode, respBody)
+	}
+	if err != nil {
+		return nil, &ErrConnectionError{URL: fullURL, Err: err}
 	}
 	return respBody, nil
 }
@@ -188,7 +195,11 @@ func apiError(status int, body []byte) error {
 	if text := strings.TrimSpace(string(body)); text != "" {
 		const maxLen = 500
 		if len(text) > maxLen {
-			text = text[:maxLen]
+			end := maxLen
+			for end > 0 && !utf8.RuneStart(text[end]) {
+				end--
+			}
+			text = text[:end]
 		}
 		e.Message = text
 	}
@@ -203,8 +214,12 @@ func (t *Transport) doJSON(ctx context.Context, method, path string, query map[s
 	if err != nil {
 		return err
 	}
-	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
+	if out == nil {
 		return nil
+	}
+	// Go nil slices can represent empty lists. Object endpoints require an object.
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) && reflect.Indirect(reflect.ValueOf(out)).Kind() != reflect.Slice {
+		return &ErrValidationError{Message: "NothingDNS returned null for an object response"}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return &ErrValidationError{Message: "NothingDNS returned a body that could not be decoded: " + err.Error()}

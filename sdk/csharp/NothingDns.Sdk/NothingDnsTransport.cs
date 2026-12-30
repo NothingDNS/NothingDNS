@@ -83,7 +83,7 @@ public sealed class NothingDnsTransport : IAsyncDisposable
     /// timeout is instead enforced per request.
     /// </param>
     /// <param name="headers">Extra default headers merged into every request.</param>
-    /// <exception cref="ArgumentException"><paramref name="baseUrl"/> is empty or not an absolute URI.</exception>
+    /// <exception cref="ArgumentException"><paramref name="baseUrl"/> must be an absolute HTTP(S) URL without a query or fragment.</exception>
     public NothingDnsTransport(
         string baseUrl = DefaultBaseUrl,
         string? token = null,
@@ -97,10 +97,12 @@ public sealed class NothingDnsTransport : IAsyncDisposable
         }
 
         var normalized = baseUrl.TrimEnd('/') + "/";
-        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var parsed))
+        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var parsed) ||
+            (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps) ||
+            parsed.Query.Length != 0 || parsed.Fragment.Length != 0)
         {
             throw new ArgumentException(
-                $"baseUrl must be an absolute URI such as http://host:8080, but was '{baseUrl}'.",
+                $"baseUrl must be an absolute HTTP(S) URL without a query or fragment, such as http://host:8080, but was '{baseUrl}'.",
                 nameof(baseUrl));
         }
 
@@ -242,15 +244,26 @@ public sealed class NothingDnsTransport : IAsyncDisposable
         }
 
         var suffix = path[0] == '/' ? path : "/" + path;
-        return BaseUri.ToString().TrimEnd('/') + suffix + BuildQuery(query);
+        var url = BaseUri.AbsoluteUri.TrimEnd('/') + suffix;
+        var parameters = BuildQuery(query);
+        if (parameters.Length == 0)
+        {
+            return url;
+        }
+
+        var fragment = url.IndexOf('#');
+        var end = fragment < 0 ? url.Length : fragment;
+        var prefix = url[..end];
+        var separator = !prefix.Contains('?') ? "?" :
+            prefix.EndsWith('?') || prefix.EndsWith('&') ? "" : "&";
+        return prefix + separator + parameters[1..] + url[end..];
     }
 
     /// <summary>
     /// Send one request and return the raw response body.
     /// </summary>
     /// <param name="method">HTTP verb.</param>
-    /// <param name="path">API path beginning with <c>/</c>.</param>
-    /// <param name="query">Optional query parameters; null values are skipped.</param>
+    /// <param name="url">Full request URL.</param>
     /// <param name="body">Optional request body, serialised as JSON.</param>
     /// <param name="cancellationToken">Token to cancel the request.</param>
     /// <returns>The untruncated response body on success.</returns>
@@ -258,20 +271,38 @@ public sealed class NothingDnsTransport : IAsyncDisposable
     /// <exception cref="NothingDnsConnectionException">The server could not be reached or the request timed out.</exception>
     private async Task<string> SendCoreAsync(
         HttpMethod method,
-        string path,
-        IEnumerable<KeyValuePair<string, object?>>? query,
+        string url,
         object? body,
         CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
 
-        var url = BuildUrl(path, query);
         using var request = new HttpRequestMessage(method, url);
-        request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
+
+        if (body is not null)
+        {
+            string json;
+            try
+            {
+                json = JsonSerializer.Serialize(body, body.GetType(), WriteOptions);
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
+            {
+                throw new NothingDnsValidationException("Cannot serialize request body as JSON.", ex);
+            }
+
+            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        }
 
         foreach (var (name, value) in _defaultHeaders)
         {
-            request.Headers.TryAddWithoutValidation(name, value);
+            if (!request.Headers.TryAddWithoutValidation(name, value) &&
+                request.Content is not null && !name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) &&
+                !request.Content.Headers.Contains(name))
+            {
+                request.Content.Headers.TryAddWithoutValidation(name, value);
+            }
         }
 
         // Read the token once so a concurrent SetToken cannot tear this request.
@@ -282,39 +313,25 @@ public sealed class NothingDnsTransport : IAsyncDisposable
                 new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         }
 
-        if (body is not null)
+        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(Timeout);
+        try
         {
-            var json = JsonSerializer.Serialize(body, body.GetType(), WriteOptions);
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-        }
-
-        HttpResponseMessage response;
-        using (var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-        {
-            timeoutSource.CancelAfter(Timeout);
+            using var response = await _httpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutSource.Token)
+                .ConfigureAwait(false);
+            string text;
             try
             {
-                response = await _httpClient
-                    .SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutSource.Token)
-                    .ConfigureAwait(false);
+                text = await ReadBodyAsync(response.Content, timeoutSource.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (!response.IsSuccessStatusCode &&
+                !cancellationToken.IsCancellationRequested &&
+                ex is HttpRequestException or IOException or OperationCanceledException)
             {
-                throw new NothingDnsConnectionException(
-                    $"NothingDNS did not respond within {Timeout.TotalSeconds:0.##}s for {method} {url}.");
+                // The HTTP status is still authoritative if the error body was interrupted.
+                throw BuildApiError(response.StatusCode, string.Empty);
             }
-            catch (HttpRequestException ex)
-            {
-                throw new NothingDnsConnectionException(
-                    $"Could not reach NothingDNS at {url}: {ex.Message}", ex);
-            }
-        }
-
-        using (response)
-        {
-            var text = response.Content is null
-                ? string.Empty
-                : await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -323,13 +340,36 @@ public sealed class NothingDnsTransport : IAsyncDisposable
 
             return text;
         }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new NothingDnsConnectionException(
+                $"NothingDNS did not respond within {Timeout.TotalSeconds:0.##}s for {method} {url}.", ex);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            throw new NothingDnsConnectionException(
+                $"Could not reach NothingDNS at {url}: {ex.Message}", ex);
+        }
+    }
+
+    private static async Task<string> ReadBodyAsync(HttpContent content, CancellationToken token)
+    {
+        try
+        {
+            return await content.ReadAsStringAsync(token).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is ArgumentException)
+        {
+            // An unrecognized charset need not hide an otherwise valid UTF-8 JSON body.
+            return Encoding.UTF8.GetString(await content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
+        }
     }
 
     private static NothingDnsApiException BuildApiError(System.Net.HttpStatusCode status, string body)
     {
         var statusCode = (int)status;
         var fallback = $"HTTP {statusCode}";
-        var message = fallback;
+        string? message = null;
         JsonElement? payload = null;
         body ??= string.Empty;
 
@@ -344,7 +384,7 @@ public sealed class NothingDnsTransport : IAsyncDisposable
                 {
                     foreach (var name in (string[])["error", "message", "detail"])
                     {
-                        if (payload.Value.TryGetProperty(name, out var reported) &&
+                        if (TryProperty(payload.Value, name, out var reported) &&
                             reported.ValueKind == JsonValueKind.String)
                         {
                             var text = reported.GetString();
@@ -357,26 +397,27 @@ public sealed class NothingDnsTransport : IAsyncDisposable
                     }
                 }
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
-                // Not JSON; fall through to the raw-body message below.
+                // Invalid JSON or an unpaired surrogate in the reported message.
+                payload = null;
             }
 
-            if (message == fallback)
+            if (message is null)
             {
                 var trimmed = body.Trim();
                 if (trimmed.Length > 0)
                 {
-                    message = trimmed.Length > 500 ? trimmed[..500] : trimmed;
+                    message = Truncate(trimmed, 500);
                 }
             }
         }
 
-        return new NothingDnsApiException(statusCode, message, payload, body);
+        return new NothingDnsApiException(statusCode, message ?? fallback, payload, body);
     }
 
     private static string Truncate(string text, int max)
-        => text.Length <= max ? text : text[..max];
+        => text.Length <= max ? text : text[..(char.IsHighSurrogate(text[max - 1]) ? max - 1 : max)];
 
     private async Task<JsonElement> SendJsonAsync(
         HttpMethod method,
@@ -386,8 +427,9 @@ public sealed class NothingDnsTransport : IAsyncDisposable
         bool expectJson,
         CancellationToken cancellationToken)
     {
-        var text = await SendCoreAsync(method, path, query, body, cancellationToken).ConfigureAwait(false);
-        if (!expectJson || string.IsNullOrWhiteSpace(text))
+        var url = BuildUrl(path, query);
+        var text = await SendCoreAsync(method, url, body, cancellationToken).ConfigureAwait(false);
+        if (!expectJson)
         {
             return default;
         }
@@ -400,7 +442,7 @@ public sealed class NothingDnsTransport : IAsyncDisposable
         catch (JsonException ex)
         {
             throw new NothingDnsValidationException(
-                $"NothingDNS returned a non-JSON body for {method} {BuildUrl(path, query)}: {Truncate(text, 200)}",
+                $"NothingDNS returned a non-JSON body for {method} {url}: {Truncate(text, 200)}",
                 ex);
         }
     }
@@ -473,7 +515,7 @@ public sealed class NothingDnsTransport : IAsyncDisposable
         string path,
         IEnumerable<KeyValuePair<string, object?>>? query = null,
         CancellationToken cancellationToken = default)
-        => SendCoreAsync(HttpMethod.Get, path, query, null, cancellationToken);
+        => SendCoreAsync(HttpMethod.Get, BuildUrl(path, query), null, cancellationToken);
 
     /// <summary>Extract the server's plain <c>message</c> acknowledgement from a decoded body.</summary>
     /// <param name="payload">The decoded JSON body.</param>
@@ -481,7 +523,7 @@ public sealed class NothingDnsTransport : IAsyncDisposable
     internal static string MessageOf(JsonElement payload)
     {
         if (payload.ValueKind == JsonValueKind.Object &&
-            payload.TryGetProperty("message", out var message) &&
+            TryProperty(payload, "message", out var message) &&
             message.ValueKind == JsonValueKind.String)
         {
             return message.GetString() ?? string.Empty;
@@ -490,13 +532,25 @@ public sealed class NothingDnsTransport : IAsyncDisposable
         return string.Empty;
     }
 
+    private static T Decode<T>(JsonElement element) where T : class, new()
+    {
+        try
+        {
+            return element.Deserialize<T>(ReadOptions) ?? new T();
+        }
+        catch (JsonException ex)
+        {
+            throw new NothingDnsValidationException($"Invalid JSON for {typeof(T).Name}.", ex);
+        }
+    }
+
     /// <summary>Deserialise a decoded JSON object into a model, tolerating missing fields.</summary>
     /// <typeparam name="T">The model type to construct.</typeparam>
     /// <param name="element">The decoded JSON element.</param>
     /// <returns>The deserialised model, or a default-constructed one when the payload is not an object.</returns>
     internal static T Model<T>(JsonElement element) where T : class, new()
         => element.ValueKind == JsonValueKind.Object
-            ? element.Deserialize<T>(ReadOptions) ?? new T()
+            ? Decode<T>(element)
             : new T();
 
     /// <summary>Deserialise a JSON array into a list of models.</summary>
@@ -504,9 +558,20 @@ public sealed class NothingDnsTransport : IAsyncDisposable
     /// <param name="element">The decoded JSON element, expected to be an array.</param>
     /// <returns>The deserialised list, empty when the payload is not an array.</returns>
     internal static List<T> ListOf<T>(JsonElement element) where T : class, new()
-        => element.ValueKind == JsonValueKind.Array
-            ? element.Deserialize<List<T>>(ReadOptions) ?? new List<T>()
-            : new List<T>();
+    {
+        if (element.ValueKind != JsonValueKind.Array)
+        {
+            return new List<T>();
+        }
+
+        var rows = Decode<List<T>>(element);
+        if (rows.Exists(static row => row is null))
+        {
+            throw new NothingDnsValidationException($"Unexpected null entry in list of {typeof(T).Name}.");
+        }
+
+        return rows;
+    }
 
     /// <summary>Deserialise a JSON array nested under a named property into a list of models.</summary>
     /// <typeparam name="T">The model type to construct for each element.</typeparam>
@@ -514,9 +579,30 @@ public sealed class NothingDnsTransport : IAsyncDisposable
     /// <param name="key">The property holding the array, for example <c>zones</c>.</param>
     /// <returns>The deserialised list, empty when the property is absent or not an array.</returns>
     internal static List<T> ListOf<T>(JsonElement element, string key) where T : class, new()
-        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(key, out var nested)
+    {
+        return element.ValueKind == JsonValueKind.Object && TryProperty(element, key, out var nested)
             ? ListOf<T>(nested)
             : new List<T>();
+    }
+
+    private static bool TryProperty(JsonElement element, string key, out JsonElement value)
+    {
+        if (element.TryGetProperty(key, out value))
+        {
+            return true;
+        }
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (string.Equals(property.Name, key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private void ThrowIfDisposed()
     {

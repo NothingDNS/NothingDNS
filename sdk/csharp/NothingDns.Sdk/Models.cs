@@ -788,9 +788,15 @@ public sealed class DnssecKey
 /// <summary>Result of <c>GET /api/v1/dnssec/keys</c>.</summary>
 public sealed class DnssecKeyList
 {
+    private List<DnssecKey> _zones = new();
+
     /// <summary>Gets or sets the published signing keys, grouped per zone.</summary>
     [JsonPropertyName("zones")]
-    public List<DnssecKey> Zones { get; set; } = new();
+    public List<DnssecKey> Zones
+    {
+        get => _zones;
+        set => _zones = value ?? new();
+    }
 }
 
 /// <summary>Per-upstream counters inside the resolver pool.</summary>
