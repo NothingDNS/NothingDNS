@@ -79,7 +79,7 @@ func cmdRecord(args []string) error {
 		}
 
 	case "remove":
-		if len(args) < 4 {
+		if len(args) != 4 {
 			return fmt.Errorf("usage: dnsctl record remove <zone> <name> <type>")
 		}
 		zone := args[1]

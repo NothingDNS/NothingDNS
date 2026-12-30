@@ -632,7 +632,16 @@ func (p *parser) handleControl(line string) error {
 		return p.handleGenerate(line, fields[1:])
 
 	case "$INCLUDE":
-		return p.handleInclude(fields[1:])
+		args := fields[1:]
+		rest := strings.TrimSpace(line[len(fields[0]):])
+		if strings.HasPrefix(rest, `"`) {
+			quoted, err := strconv.QuotedPrefix(rest)
+			if err != nil {
+				return fmt.Errorf("invalid $INCLUDE filename: %w", err)
+			}
+			args = append([]string{quoted[1 : len(quoted)-1]}, strings.Fields(rest[len(quoted):])...)
+		}
+		return p.handleInclude(args)
 
 	default:
 		return fmt.Errorf("unknown control directive: %s", directive)
@@ -878,6 +887,14 @@ func expandGenerate(template string, iter int) (string, error) {
 	b.Grow(len(template))
 
 	for i := 0; i < len(template); i++ {
+		if template[i] == '\\' && i+1 < len(template) {
+			if template[i+1] != '$' {
+				b.WriteByte(template[i])
+			}
+			i++
+			b.WriteByte(template[i])
+			continue
+		}
 		if template[i] != '$' {
 			b.WriteByte(template[i])
 			continue
@@ -944,6 +961,23 @@ func applyGenerateModifier(iter int, modifier string) (string, error) {
 
 	var format string
 	switch radix {
+	case "n", "N":
+		// BIND nibble widths include the dots between reversed hex digits.
+		if val < 0 || width > 255 {
+			return "", fmt.Errorf("invalid nibble value or width")
+		}
+		digits := fmt.Sprintf("%0*x", (width+1)/2, val)
+		if radix == "N" {
+			digits = strings.ToUpper(digits)
+		}
+		var out strings.Builder
+		for i := len(digits) - 1; i >= 0; i-- {
+			if out.Len() > 0 {
+				out.WriteByte('.')
+			}
+			out.WriteByte(digits[i])
+		}
+		return out.String(), nil
 	case "o":
 		format = fmt.Sprintf("%%0%do", width)
 	case "x":
@@ -1042,7 +1076,7 @@ func (p *parser) parseRecordOwned(line string, ownerInherited bool) error {
 	}
 
 	// Split into fields
-	fields, firstQuoted := parseRecordFields(line)
+	fields, firstQuoted := parseRecordFields(line, ownerInherited)
 	if len(fields) < 2 {
 		return fmt.Errorf("invalid record format")
 	}
@@ -1444,19 +1478,33 @@ func (p *parser) parseSOA(name string, record Record) error {
 
 // parseFields splits a line into fields, handling quoted strings.
 func parseFields(line string) []string {
-	fields, _ := parseRecordFields(line)
+	fields, _ := parseRecordFields(line, false)
 	return fields
 }
 
 // Preserve the first quoted field index to distinguish a literal TXT
 // character-string from an unquoted RFC 3597 marker.
-func parseRecordFields(line string) ([]string, int) {
+func parseRecordFields(line string, ownerInherited bool) ([]string, int) {
 	firstQuoted := -1
 	var fields []string
 	var current strings.Builder
 	inQuotes := false
 	escaped := false
 	inlineQuote := false
+	// Only character strings use these unquoted escapes. Keep the RFC 3597
+	// marker and the separate SVCB escaping rules intact.
+	textField := func() bool {
+		start := 1
+		if ownerInherited {
+			start = 0
+		}
+		for j := start; j < len(fields); j++ {
+			if isType(fields[j]) {
+				return characterStringRDataTypes[strings.ToUpper(fields[j])]
+			}
+		}
+		return false
+	}
 
 	for i := 0; i < len(line); {
 		r, size := utf8.DecodeRuneInString(line[i:])
@@ -1469,7 +1517,7 @@ func parseRecordFields(line string) ([]string, int) {
 			continue
 		}
 		i += size
-		if inQuotes && escaped {
+		if escaped {
 			escaped = false
 			// RFC 1035 §5.1 \DDD: a decimal octet, not the digits themselves.
 			if r >= '0' && r <= '9' && i+1 < len(line) && isDigit(line[i]) && isDigit(line[i+1]) {
@@ -1484,7 +1532,7 @@ func parseRecordFields(line string) ([]string, int) {
 		}
 		switch r {
 		case '\\':
-			if inQuotes {
+			if inQuotes || (i < len(line) && (isDigit(line[i]) || strings.ContainsRune(" \t;()\"", rune(line[i]))) && textField()) {
 				escaped = true
 			} else {
 				current.WriteRune(r)
@@ -1548,9 +1596,11 @@ func parseRecordFields(line string) ([]string, int) {
 				current.Reset()
 			}
 		case ')':
-			// End of multi-line record — same in-quotes guard.
 			if inQuotes {
 				current.WriteRune(r)
+			} else if current.Len() > 0 && textField() {
+				fields = append(fields, current.String())
+				current.Reset()
 			}
 		default:
 			current.WriteRune(r)

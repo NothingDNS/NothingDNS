@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"strings"
 )
 
 func cmdCache(args []string) error {
@@ -17,10 +18,10 @@ func cmdCache(args []string) error {
 			return err
 		}
 		fmt.Println("Cache Statistics:")
-		fmt.Printf("  Size:      %v\n", result["size"])
-		fmt.Printf("  Capacity:  %v\n", result["capacity"])
-		fmt.Printf("  Hits:      %v\n", result["hits"])
-		fmt.Printf("  Misses:    %v\n", result["misses"])
+		fmt.Printf("  Size:      %s\n", jsonValueString(result["size"]))
+		fmt.Printf("  Capacity:  %s\n", jsonValueString(result["capacity"]))
+		fmt.Printf("  Hits:      %s\n", jsonValueString(result["hits"]))
+		fmt.Printf("  Misses:    %s\n", jsonValueString(result["misses"]))
 		if ratio, ok := result["hit_ratio"].(float64); ok {
 			fmt.Printf("  Hit Ratio: %.2f%%\n", ratio*100)
 		}
@@ -28,6 +29,9 @@ func cmdCache(args []string) error {
 	case "flush":
 		path := "/api/v1/cache/flush"
 		if len(args) > 1 {
+			if strings.TrimSpace(args[1]) == "" {
+				return fmt.Errorf("cache flush name cannot be blank; omit it to flush the entire cache")
+			}
 			// URL-encode the name so a record name containing query-string
 			// delimiters (?, &, =, #) or any other unsafe character doesn't
 			// fall outside its key=value slot and corrupt the request. The

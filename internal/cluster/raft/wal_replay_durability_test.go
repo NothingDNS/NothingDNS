@@ -247,3 +247,17 @@ func TestWAL_ReplayLaterRecordSupersedesIndex(t *testing.T) {
 		}
 	})
 }
+
+func TestWALRejectsUnreplayableCommand(t *testing.T) {
+	w, err := NewWAL(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.Write(entry{Index: 1, Command: make([]byte, maxWALCommandBytes+1)}); err == nil {
+		t.Fatal("accepted a command larger than the replay limit")
+	}
+	if entries, err := w.ReadAll(); err != nil || len(entries) != 0 {
+		t.Fatalf("rejected write changed WAL: %d entries, err=%v", len(entries), err)
+	}
+}

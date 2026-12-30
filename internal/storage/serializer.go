@@ -124,6 +124,9 @@ func (d *TLVDecoder) Decode() (*TLV, error) {
 	// Read length (4 bytes)
 	lenBuf := make([]byte, 4)
 	if _, err := io.ReadFull(d.r, lenBuf); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, fmt.Errorf("read length: %w", err)
 	}
 
@@ -136,6 +139,9 @@ func (d *TLVDecoder) Decode() (*TLV, error) {
 	value := make([]byte, length)
 	if length > 0 {
 		if _, err := io.ReadFull(d.r, value); err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
 			return nil, fmt.Errorf("read value: %w", err)
 		}
 	}

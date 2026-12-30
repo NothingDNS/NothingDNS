@@ -187,3 +187,18 @@ func TestRadixTree_BuildEmptyMap(t *testing.T) {
 		t.Errorf("expected nil for empty tree, got %v", got)
 	}
 }
+
+func TestRadixTreeASCIIOnlyCaseFolding(t *testing.T) {
+	tree := NewRadixTree()
+	parent := &Zone{Origin: "example."}
+	child := &Zone{Origin: "k.example."}
+	tree.Insert(parent.Origin, parent)
+	tree.Insert(child.Origin, child)
+	// The Kelvin sign folds to k in Unicode, but is a distinct DNS label.
+	if tree.Find("www.K.example.") != parent {
+		t.Fatal("non-ASCII label matched the ASCII child zone")
+	}
+	if tree.Find("www.K.example.") != child {
+		t.Fatal("ASCII case mismatch")
+	}
+}

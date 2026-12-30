@@ -212,8 +212,9 @@ func NewKeepaliveTLV(primaryTimeout, secondaryTimeout time.Duration) *TLV {
 	binary.BigEndian.PutUint32(value[4:], secondary)
 
 	return &TLV{
-		Type:  DSOTLVKeepalive,
-		Value: value,
+		Type:   DSOTLVKeepalive,
+		Length: uint16(len(value)),
+		Value:  value,
 	}
 }
 
@@ -244,8 +245,9 @@ func NewSessionIDTLV(sessionID uint64) *TLV {
 	binary.BigEndian.PutUint64(value, sessionID)
 
 	return &TLV{
-		Type:  DSOTLVSessionID,
-		Value: value,
+		Type:   DSOTLVSessionID,
+		Length: uint16(len(value)),
+		Value:  value,
 	}
 }
 
@@ -272,8 +274,9 @@ func NewRetryDelayTLV(delay time.Duration) *TLV {
 	binary.BigEndian.PutUint32(value, delayMS)
 
 	return &TLV{
-		Type:  DSOTLVRetryDelay,
-		Value: value,
+		Type:   DSOTLVRetryDelay,
+		Length: uint16(len(value)),
+		Value:  value,
 	}
 }
 
@@ -294,16 +297,18 @@ func NewMaximumPayloadTLV(maxPayload uint16) *TLV {
 	binary.BigEndian.PutUint16(value, maxPayload)
 
 	return &TLV{
-		Type:  DSOTLVMaximumPayload,
-		Value: value,
+		Type:   DSOTLVMaximumPayload,
+		Length: uint16(len(value)),
+		Value:  value,
 	}
 }
 
 // NewPaddingTLV creates a Padding TLV with specified length.
 func NewPaddingTLV(length uint16) *TLV {
 	return &TLV{
-		Type:  DSOTLVPadding,
-		Value: make([]byte, length),
+		Type:   DSOTLVPadding,
+		Length: length,
+		Value:  make([]byte, length),
 	}
 }
 

@@ -27,19 +27,25 @@ func NewParser(input string) *Parser {
 
 // Parse parses the entire YAML document and returns the root node.
 func (p *Parser) Parse() (*Node, error) {
-	// Skip initial newlines
-	for p.current.Type == TokenNewline {
+	// A document may start with a uniformly indented root.
+	for p.current.Type == TokenNewline || p.current.Type == TokenIndent {
 		p.advance()
 	}
 
 	// Parse the document content
-	node, err := p.parseValue()
+	var node *Node
+	var err error
+	if p.current.Type == TokenString && p.peek().Type == TokenColon {
+		node, err = p.parseMapping(0)
+	} else {
+		node, err = p.parseValue()
+	}
 	if err != nil {
 		return nil, err
 	}
 
-	// Skip trailing newlines
-	for p.current.Type == TokenNewline {
+	// Consume trailing layout tokens.
+	for p.current.Type == TokenNewline || p.current.Type == TokenDedent {
 		p.advance()
 	}
 
@@ -57,8 +63,8 @@ func (p *Parser) Parse() (*Node, error) {
 
 // ParseMapping parses a mapping specifically (for config root).
 func (p *Parser) ParseMapping() (*Node, error) {
-	// Skip initial newlines
-	for p.current.Type == TokenNewline {
+	// A document may start with a uniformly indented root.
+	for p.current.Type == TokenNewline || p.current.Type == TokenIndent {
 		p.advance()
 	}
 
@@ -76,8 +82,8 @@ func (p *Parser) ParseMapping() (*Node, error) {
 		return nil, err
 	}
 
-	// Skip trailing newlines
-	for p.current.Type == TokenNewline {
+	// Consume trailing layout tokens.
+	for p.current.Type == TokenNewline || p.current.Type == TokenDedent {
 		p.advance()
 	}
 
@@ -270,8 +276,7 @@ func (p *Parser) parseMapping(indent int) (*Node, error) {
 				// Parse indented content - could be mapping, sequence, or scalar
 				if p.current.Type == TokenDash {
 					value, err = p.parseBlockSequence(indent + 1)
-				} else if p.current.Type == TokenString {
-					// Could be a mapping or a scalar - try mapping first
+				} else if p.current.Type == TokenString && p.peek().Type == TokenColon {
 					value, err = p.parseMapping(indent + 1)
 				} else {
 					value, err = p.parseValue()
@@ -300,7 +305,7 @@ func (p *Parser) parseMapping(indent int) (*Node, error) {
 		default:
 			// Empty value after a colon is valid YAML (e.g. "key:").
 			// But an unexpected token means silent data loss — surface as error.
-			if p.current.Type == TokenNewline || p.current.Type == TokenEOF {
+			if p.current.Type == TokenNewline || p.current.Type == TokenEOF || p.current.Type == TokenDedent {
 				value = &Node{Type: NodeScalar, Value: ""}
 			} else {
 				return nil, fmt.Errorf("unexpected token %s after key at line %d", p.current.Type, p.current.Line)
@@ -372,7 +377,7 @@ func (p *Parser) parseBlockSequence(indent int) (*Node, error) {
 			if p.current.Type == TokenIndent {
 				p.advance()
 			}
-			if p.current.Type == TokenDash && p.current.Col <= sequenceDashCol {
+			if (p.current.Type == TokenDash || p.current.Type == TokenString) && p.current.Col <= sequenceDashCol {
 				// F181: `-` alone, then the next item of this (or an
 				// enclosing) sequence: the item is empty, not a nested
 				// sequence.
@@ -543,9 +548,10 @@ func (p *Parser) parseBlockSequence(indent int) (*Node, error) {
 					}
 				} else {
 					// Just a scalar
-					value = &Node{Type: NodeScalar, Value: p.current.Value}
-					p.advance()
+					value, err = p.parseScalar()
 				}
+			} else if p.current.Type == TokenNumber || p.current.Type == TokenBool || p.current.Type == TokenNull || p.current.Type == TokenLBracket || p.current.Type == TokenLBrace {
+				value, err = p.parseValue()
 			} else {
 				value = &Node{Type: NodeScalar, Value: ""}
 			}
@@ -705,6 +711,8 @@ func (p *Parser) parseBlockSequence(indent int) (*Node, error) {
 				// Just a scalar
 				value, err = p.parseScalar()
 			}
+		case TokenDash:
+			value, err = p.parseBlockSequence(indent + 1)
 		case TokenLBrace:
 			value, err = p.parseFlowMapping()
 		case TokenLBracket:
@@ -721,6 +729,12 @@ func (p *Parser) parseBlockSequence(indent int) (*Node, error) {
 
 		// Skip newlines
 		for p.current.Type == TokenNewline {
+			p.advance()
+		}
+
+		// A compact nested sequence ("- - x") first emits an indent
+		// when its second dash appears on a separate line.
+		if p.current.Type == TokenIndent && p.peek().Type == TokenDash && p.peek().Col == sequenceDashCol {
 			p.advance()
 		}
 
@@ -776,6 +790,26 @@ func (p *Parser) startsNestedValue(keyCol int) bool {
 	return true
 }
 
+// Within braces and brackets, line breaks and indentation separate tokens.
+func (p *Parser) skipFlowSpace() {
+	for p.current.Type == TokenNewline || p.current.Type == TokenIndent || p.current.Type == TokenDedent {
+		p.advance()
+	}
+}
+
+func (p *Parser) flowValue() (*Node, error) {
+	switch p.current.Type {
+	case TokenString, TokenNumber, TokenBool, TokenNull:
+		return p.parseScalar()
+	case TokenLBrace:
+		return p.parseFlowMapping()
+	case TokenLBracket:
+		return p.parseFlowSequence()
+	default:
+		return nil, fmt.Errorf("unexpected token %s in flow collection", p.current.Type)
+	}
+}
+
 // parseFlowMapping parses a flow mapping {key: value, ...}.
 func (p *Parser) parseFlowMapping() (*Node, error) {
 	if p.depth > maxYAMLDepth {
@@ -792,7 +826,11 @@ func (p *Parser) parseFlowMapping() (*Node, error) {
 
 	p.advance() // consume '{'
 
-	for p.current.Type != TokenRBrace {
+	for {
+		p.skipFlowSpace()
+		if p.current.Type == TokenRBrace {
+			break
+		}
 		if p.current.Type == TokenEOF {
 			return nil, fmt.Errorf("unterminated flow mapping")
 		}
@@ -816,26 +854,15 @@ func (p *Parser) parseFlowMapping() (*Node, error) {
 		p.advance()
 
 		// Parse value
-		var value *Node
-		var err error
-		switch p.current.Type {
-		case TokenString, TokenNumber, TokenBool, TokenNull:
-			value, err = p.parseScalar()
-		case TokenLBrace:
-			value, err = p.parseFlowMapping()
-		case TokenLBracket:
-			value, err = p.parseFlowSequence()
-		default:
-			return nil, fmt.Errorf("unexpected token %s in flow mapping", p.current.Type)
-		}
+		p.skipFlowSpace()
+		value, err := p.flowValue()
 		if err != nil {
 			return nil, err
 		}
-
 		if err := addMappingPair(node, seenKeys, key, value); err != nil {
 			return nil, err
 		}
-
+		p.skipFlowSpace()
 		// A comma is required between flow-mapping pairs. Without this check,
 		// malformed input such as "{a: 1 b: 2}" was accepted as if a comma
 		// were present, hiding configuration typos.
@@ -876,30 +903,33 @@ func (p *Parser) parseFlowSequence() (*Node, error) {
 
 	p.advance() // consume '['
 
-	for p.current.Type != TokenRBracket {
+	for {
+		p.skipFlowSpace()
+		if p.current.Type == TokenRBracket {
+			break
+		}
 		if p.current.Type == TokenEOF {
 			return nil, fmt.Errorf("unterminated flow sequence")
 		}
 
 		// Parse item
-		var value *Node
-		var err error
-		switch p.current.Type {
-		case TokenString, TokenNumber, TokenBool, TokenNull:
-			value, err = p.parseScalar()
-		case TokenLBrace:
-			value, err = p.parseFlowMapping()
-		case TokenLBracket:
-			value, err = p.parseFlowSequence()
-		default:
-			return nil, fmt.Errorf("unexpected token %s in flow sequence", p.current.Type)
-		}
+		isKey := p.current.Type == TokenString
+		value, err := p.flowValue()
 		if err != nil {
 			return nil, err
 		}
-
+		if isKey && p.current.Type == TokenColon {
+			// YAML flow pairs are single-entry mappings inside a sequence.
+			p.advance()
+			p.skipFlowSpace()
+			item, err := p.flowValue()
+			if err != nil {
+				return nil, err
+			}
+			value = &Node{Type: NodeMapping, Line: value.Line, Col: value.Col, Children: []*Node{value, item}}
+		}
 		node.Children = append(node.Children, value)
-
+		p.skipFlowSpace()
 		// A comma is required between flow-sequence items. Without it, adjacent
 		// collection tokens such as "[a {b: c}]" were silently accepted.
 		if p.current.Type == TokenComma {

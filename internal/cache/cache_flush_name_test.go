@@ -73,3 +73,17 @@ func TestInvalidateNameRoot(t *testing.T) {
 		t.Fatal("root flush must remove only the root entries")
 	}
 }
+
+func TestInvalidateASCIIOnlyCaseFolding(t *testing.T) {
+	c := New(DefaultConfig())
+	for _, flush := range []func(string) []string{c.InvalidateName, c.InvalidatePattern} {
+		key := MakeKey("K.example.", 1, false)
+		c.SetNegative(key, 3)
+		if got := flush("K.example."); len(got) != 0 {
+			t.Errorf("ASCII flush removed Kelvin sign key %q", got)
+		}
+		if got := flush("K.EXAMPLE."); len(got) != 1 || got[0] != key {
+			t.Errorf("exact flush returned %q, want %q", got, key)
+		}
+	}
+}

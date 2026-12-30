@@ -72,6 +72,7 @@ func digQueryTCP(addr string, query []byte) (*protocol.Message, error) {
 // 16 bits and cannot distinguish a delayed or stray response for another name.
 func digResponseMatchesQuery(resp, query *protocol.Message) bool {
 	if resp == nil || query == nil || !resp.Header.Flags.QR || resp.Header.ID != query.Header.ID ||
+		resp.Header.Flags.Opcode != query.Header.Flags.Opcode ||
 		len(resp.Questions) != 1 || len(query.Questions) != 1 {
 		return false
 	}
@@ -130,6 +131,9 @@ func cmdDig(args []string) error {
 	for _, arg := range args {
 		switch {
 		case strings.HasPrefix(arg, "@"):
+			if server != "" || arg == "@" {
+				return fmt.Errorf("unexpected argument %q: specify one nonempty @server", arg)
+			}
 			server = arg[1:]
 		case strings.HasPrefix(arg, "+"):
 			switch strings.ToLower(arg) {
@@ -179,7 +183,6 @@ func cmdDig(args []string) error {
 	}
 
 	// Parse the query name
-	qname = strings.TrimSuffix(qname, ".")
 	if !strings.HasSuffix(qname, ".") {
 		qname += "."
 	}
@@ -288,9 +291,20 @@ func printDigResponse(qname, qtypeStr, server, addr string, wantDNSSEC bool, res
 	}
 	fmt.Println()
 
-	// Header
+	// The OPT record extends the four-bit header response code.
+	rcode := int(resp.Header.Flags.RCODE)
+	if edns := protocol.ParseEDNS0Header(resp.GetOPT()); edns != nil {
+		rcode |= int(edns.ExtendedRCODE) << 4
+	}
+	status := protocol.RcodeString(rcode)
+	switch rcode {
+	case protocol.RcodeBadVers:
+		status = "BADVERS"
+	case protocol.RcodeBadCookie:
+		status = "BADCOOKIE"
+	}
 	fmt.Printf(";; ->>HEADER<<- opcode: QUERY, status: %s, id: %d\n",
-		protocol.RcodeString(int(resp.Header.Flags.RCODE)), resp.Header.ID)
+		status, resp.Header.ID)
 	fmt.Printf(";; flags: qr")
 	if resp.Header.Flags.AA {
 		fmt.Printf(" aa")
@@ -369,9 +383,9 @@ func printDigQuestion(q *protocol.Question) {
 	}
 	name := "<nil>"
 	if q.Name != nil {
-		name = q.Name.String()
+		name = q.Name.EscapedString()
 	}
-	fmt.Printf(";%s\t\t%s\t%s\n", name, "IN", protocol.TypeString(q.QType))
+	fmt.Printf(";%s\t\t%s\t%s\n", name, protocol.ClassString(q.QClass), protocol.TypeString(q.QType))
 }
 
 func printDigRR(rr *protocol.ResourceRecord) {
@@ -379,12 +393,23 @@ func printDigRR(rr *protocol.ResourceRecord) {
 		fmt.Printf("%s\t%d\t%s\t%s\t%s\n", "<nil>", 0, "IN", "UNKNOWN", "; NODATA")
 		return
 	}
+	if edns := protocol.ParseEDNS0Header(rr); edns != nil {
+		flags := ""
+		if edns.DO {
+			flags = "do"
+		}
+		fmt.Printf("; OPT EDNS: version: %d, flags: %s, udp: %d\n", edns.Version, flags, edns.UDPSize)
+		if options := formatDigRData(rr.Data); options != "" {
+			fmt.Println(options)
+		}
+		return
+	}
 	name := "<nil>"
 	if rr.Name != nil {
-		name = rr.Name.String()
+		name = rr.Name.EscapedString()
 	}
 	fmt.Printf("%s\t%d\t%s\t%s\t%s\n",
-		name, rr.TTL, "IN", protocol.TypeString(rr.Type), formatDigRData(rr.Data))
+		name, rr.TTL, protocol.ClassString(rr.Class), protocol.TypeString(rr.Type), formatDigRData(rr.Data))
 }
 
 func formatDigRData(data protocol.RData) string {

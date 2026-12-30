@@ -3,6 +3,7 @@ package protocol
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 )
 
@@ -380,7 +381,8 @@ func (e *EDNS0ClientSubnet) String() string {
 	if ip == nil {
 		return fmt.Sprintf("<invalid>/%d scope/%d", e.SourcePrefixLength, e.ScopePrefixLength)
 	}
-	return fmt.Sprintf("%s/%d scope/%d", ip.String(), e.SourcePrefixLength, e.ScopePrefixLength)
+	addr, _ := netip.AddrFromSlice(ip)
+	return fmt.Sprintf("%s/%d scope/%d", addr.String(), e.SourcePrefixLength, e.ScopePrefixLength)
 }
 
 // ToEDNS0Option converts the Client Subnet to an EDNS0Option.
@@ -752,6 +754,18 @@ func (e *EDNS0Chain) String() string {
 // OptionCodeString returns a human-readable name for an option code.
 func OptionCodeString(code uint16) string {
 	switch code {
+	case OptionCodeLLQ:
+		return "LLQ"
+	case OptionCodeUL:
+		return "UL"
+	case OptionCodeDAU:
+		return "DAU"
+	case OptionCodeDHU:
+		return "DHU"
+	case OptionCodeN3U:
+		return "N3U"
+	case OptionCodeKeyTag:
+		return "KEYTAG"
 	case OptionCodeNSID:
 		return "NSID"
 	case OptionCodeClientSubnet:

@@ -1144,9 +1144,14 @@ func (c *Cache) invalidateMatching(match func(domain string) bool) []string {
 }
 
 func normalizeInvalidatePattern(pattern string) string {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	pattern = strings.TrimSuffix(pattern, ".")
-	return pattern
+	// Match MakeKey's ASCII folding, including for non-UTF-8 labels.
+	b := []byte(strings.TrimSuffix(strings.TrimSpace(pattern), "."))
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 // entryDomain resolves the query name an entry was cached under.
@@ -1186,8 +1191,7 @@ func entryDomain(key string, entry *Entry) string {
 }
 
 func invalidationPatternMatches(domain, pattern string) bool {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	domain = strings.TrimSuffix(domain, ".")
+	domain = normalizeInvalidatePattern(domain)
 	return domain == pattern || strings.HasSuffix(domain, "."+pattern)
 }
 

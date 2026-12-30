@@ -109,8 +109,18 @@ type StoreStats struct {
 
 // bucketData represents bucket data stored in memory
 type bucketData struct {
+	deleted bool // Only detached data is marked, never part of a persisted tree.
 	Entries map[string][]byte
 	Buckets map[string]*bucketData
+}
+
+// invalidate retires every handle into this subtree before its name can
+// be reused. Rollback restores a separate clone of the original tree.
+func (d *bucketData) invalidate() {
+	d.deleted = true
+	for _, child := range d.Buckets {
+		child.invalidate()
+	}
 }
 
 // clone copies the bucket tree. The values are shared: nothing changes one in
@@ -957,6 +967,7 @@ func (tx *Tx) DeleteBucket(name []byte) error {
 		return ErrBucketNotFound
 	}
 
+	tx.store.root.Buckets[key].invalidate()
 	delete(tx.store.root.Buckets, key)
 	return nil
 }
@@ -971,7 +982,7 @@ func (tx *Tx) OnCommit(fn func()) {
 // Get retrieves a value by key. F060: lock-free.
 func (b *KVBucket) Get(key []byte) []byte {
 	tx := b.tx
-	if tx.closed {
+	if tx.closed || b.data.deleted {
 		return nil
 	}
 
@@ -990,6 +1001,9 @@ func (b *KVBucket) Get(key []byte) []byte {
 func (b *KVBucket) Put(key, value []byte) error {
 	if b.tx.closed {
 		return ErrTxClosed
+	}
+	if b.data.deleted {
+		return ErrBucketNotFound
 	}
 
 	if len(key) == 0 {
@@ -1023,6 +1037,9 @@ func (b *KVBucket) Delete(key []byte) error {
 	if b.tx.closed {
 		return ErrTxClosed
 	}
+	if b.data.deleted {
+		return ErrBucketNotFound
+	}
 
 	if !b.tx.writable {
 		return ErrTxNotWritable
@@ -1039,7 +1056,7 @@ func (b *KVBucket) Delete(key []byte) error {
 
 // Bucket returns a nested bucket. F060: lock-free.
 func (b *KVBucket) Bucket(name []byte) *KVBucket {
-	if b == nil || b.tx == nil || b.tx.closed {
+	if b == nil || b.tx == nil || b.tx.closed || b.data.deleted {
 		return nil
 	}
 
@@ -1060,6 +1077,9 @@ func (b *KVBucket) Bucket(name []byte) *KVBucket {
 func (b *KVBucket) CreateBucket(name []byte) (*KVBucket, error) {
 	if b.tx.closed {
 		return nil, ErrTxClosed
+	}
+	if b.data.deleted {
+		return nil, ErrBucketNotFound
 	}
 
 	if !b.tx.writable {
@@ -1089,6 +1109,9 @@ func (b *KVBucket) CreateBucketIfNotExists(name []byte) (*KVBucket, error) {
 	if b.tx.closed {
 		return nil, ErrTxClosed
 	}
+	if b.data.deleted {
+		return nil, ErrBucketNotFound
+	}
 
 	if child := b.Bucket(name); child != nil {
 		return child, nil
@@ -1101,6 +1124,9 @@ func (b *KVBucket) DeleteBucket(name []byte) error {
 	if b.tx.closed {
 		return ErrTxClosed
 	}
+	if b.data.deleted {
+		return ErrBucketNotFound
+	}
 
 	if !b.tx.writable {
 		return ErrTxNotWritable
@@ -1111,6 +1137,7 @@ func (b *KVBucket) DeleteBucket(name []byte) error {
 		return ErrBucketNotFound
 	}
 
+	b.data.Buckets[key].invalidate()
 	delete(b.data.Buckets, key)
 	return nil
 }
@@ -1118,7 +1145,7 @@ func (b *KVBucket) DeleteBucket(name []byte) error {
 // Cursor returns a cursor for iteration. F060: lock-free.
 func (b *KVBucket) Cursor() *KVCursor {
 	cursor := &KVCursor{bucket: b, pos: -1}
-	if b == nil || b.tx == nil || b.tx.closed {
+	if b == nil || b.tx == nil || b.tx.closed || b.data.deleted {
 		return cursor
 	}
 
@@ -1145,7 +1172,7 @@ func (b *KVBucket) ForEach(fn func(k, v []byte) error) error {
 
 // Stats returns bucket statistics. F060: lock-free.
 func (b *KVBucket) Stats() BucketStats {
-	if b == nil || b.tx == nil || b.tx.closed {
+	if b == nil || b.tx == nil || b.tx.closed || b.data.deleted {
 		return BucketStats{}
 	}
 
@@ -1167,7 +1194,7 @@ func (c *KVCursor) First() ([]byte, []byte) {
 		return nil, nil
 	}
 	c.pos = 0
-	return c.current()
+	return c.live(1)
 }
 
 // Last positions the cursor at the last key
@@ -1176,7 +1203,7 @@ func (c *KVCursor) Last() ([]byte, []byte) {
 		return nil, nil
 	}
 	c.pos = len(c.keys) - 1
-	return c.current()
+	return c.live(-1)
 }
 
 // Next moves to the next key
@@ -1186,7 +1213,7 @@ func (c *KVCursor) Next() ([]byte, []byte) {
 		return nil, nil
 	}
 	c.pos++
-	return c.current()
+	return c.live(1)
 }
 
 // Prev moves to the previous key
@@ -1196,18 +1223,33 @@ func (c *KVCursor) Prev() ([]byte, []byte) {
 		return nil, nil
 	}
 	c.pos--
-	return c.current()
+	return c.live(-1)
 }
 
 // Seek positions the cursor at the given key
 func (c *KVCursor) Seek(seek []byte) ([]byte, []byte) {
 	i := sort.SearchStrings(c.keys, string(seek))
 	c.pos = i
-	return c.current()
+	return c.live(1)
+}
+
+// The sorted keys are captured at creation, but values come from the
+// transaction. Skip keys deleted since creation in the traversal direction.
+func (c *KVCursor) live(step int) ([]byte, []byte) {
+	for c.pos >= 0 && c.pos < len(c.keys) {
+		if c.bucket == nil || c.bucket.tx == nil || c.bucket.tx.closed || c.bucket.data.deleted {
+			return nil, nil
+		}
+		if _, ok := c.bucket.data.Entries[c.keys[c.pos]]; ok {
+			return c.current()
+		}
+		c.pos += step
+	}
+	return nil, nil
 }
 
 func (c *KVCursor) current() ([]byte, []byte) {
-	if c == nil || c.bucket == nil || c.bucket.tx == nil || c.bucket.tx.closed || c.pos < 0 || c.pos >= len(c.keys) {
+	if c == nil || c.bucket == nil || c.bucket.tx == nil || c.bucket.tx.closed || c.bucket.data.deleted || c.pos < 0 || c.pos >= len(c.keys) {
 		return nil, nil
 	}
 	k := c.keys[c.pos]

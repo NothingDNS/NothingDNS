@@ -131,6 +131,9 @@ func encodeWALEntry(e entry) []byte {
 // turning the torn bytes into mid-file corruption that refuses boot. Cut the
 // file back to its pre-write size on failure.
 func (w *WAL) writeLocked(e entry) error {
+	if len(e.Command) > maxWALCommandBytes {
+		return fmt.Errorf("WAL command too large: %d bytes (max %d)", len(e.Command), maxWALCommandBytes)
+	}
 	info, err := w.logFile.Stat()
 	if err != nil {
 		return fmt.Errorf("stat WAL before append: %w", err)

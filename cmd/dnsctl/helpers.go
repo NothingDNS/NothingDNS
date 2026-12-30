@@ -96,6 +96,9 @@ func apiRequest(method, path, body string) (map[string]interface{}, error) {
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("invalid JSON response: %w", err)
 	}
+	if result == nil {
+		return nil, fmt.Errorf("invalid JSON response: expected an object, got null")
+	}
 	return result, nil
 }
 

@@ -370,6 +370,10 @@ func (lb *LoadBalancer) Query(msg *protocol.Message) (*protocol.Message, error) 
 
 // QueryContext forwards a DNS query with context.
 func (lb *LoadBalancer) QueryContext(ctx context.Context, msg *protocol.Message) (*protocol.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	type result struct {
 		resp *protocol.Message
 		err  error

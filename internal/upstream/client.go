@@ -334,6 +334,10 @@ func (c *Client) exchange(server *Server, msg *protocol.Message) (*protocol.Mess
 
 // QueryContext forwards a DNS query with context for cancellation/timeout.
 func (c *Client) QueryContext(ctx context.Context, msg *protocol.Message) (*protocol.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	type result struct {
 		resp *protocol.Message
 		err  error

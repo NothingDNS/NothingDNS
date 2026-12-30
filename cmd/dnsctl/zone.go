@@ -50,15 +50,18 @@ func cmdZone(args []string) error {
 		// SOA validation rejected it; users who reflexively typed
 		// the absolute form got an unhelpful 400 instead of a
 		// working zone.
-		bareZone := strings.TrimSuffix(zoneName, ".")
-		ns := "ns1." + bareZone + "."
+		suffix := strings.TrimSuffix(zoneName, ".")
+		if suffix != "" {
+			suffix += "."
+		}
+		ns := "ns1." + suffix
 		if len(args) > 2 {
 			ns = args[2]
 		}
 		body := map[string]interface{}{
 			"name":        zoneName,
 			"nameservers": []string{ns},
-			"admin_email": "admin." + bareZone + ".",
+			"admin_email": "admin." + suffix,
 			"ttl":         3600,
 		}
 		b, _ := json.Marshal(body)

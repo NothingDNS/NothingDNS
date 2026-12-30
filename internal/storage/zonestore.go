@@ -82,6 +82,9 @@ func (zs *ZoneStore) SaveZone(origin string, meta ZoneMeta, records map[string][
 
 		// Store records grouped by name
 		for name, recs := range records {
+			if name == "_meta" {
+				return fmt.Errorf("reserved zone metadata key %q", name)
+			}
 			encoded, err := encodeRecords(recs)
 			if err != nil {
 				return fmt.Errorf("encode records for %s: %w", name, err)
@@ -210,6 +213,9 @@ func (zs *ZoneStore) SaveRecords(origin, name string, records []StoredRecord) er
 			return ErrZoneNotFound
 		}
 
+		if name == "_meta" {
+			return fmt.Errorf("reserved zone metadata key %q", name)
+		}
 		if len(records) == 0 {
 			return zoneBucket.Delete([]byte(name))
 		}

@@ -280,7 +280,8 @@ func parseCAARData(rdata string) RData {
 	if !ok {
 		return nil
 	}
-	value := strings.Join(fields[2:], " ")
+	rest := strings.TrimSpace(rdata)[len(fields[0]):]
+	value := strings.TrimSpace(strings.TrimSpace(rest)[len(fields[1]):])
 	tag := fields[1]
 	if strings.Contains(rdata, "\"") {
 		// Scan the whole text: strings.Fields above collapsed whitespace
@@ -1539,7 +1540,7 @@ func parseSvcParam(field string) (SvcParam, bool) {
 		return SvcParam{Key: key, Value: wire}, true
 	}
 	if key == SvcParamKeyNoDefaultALPN {
-		if hasValue {
+		if hasValue && value != "" && value != `""` {
 			return SvcParam{}, false
 		}
 		return SvcParam{Key: key}, true
@@ -1555,7 +1556,7 @@ func parseSvcParam(field string) (SvcParam, bool) {
 		wire, ok := parseALPNSvcParam(value)
 		return SvcParam{Key: key, Value: wire}, ok
 	case SvcParamKeyPort:
-		port, ok := parseUintField(value, 16)
+		port, ok := parseUintField(unquoteSvcParamValue(value), 16)
 		if !ok {
 			return SvcParam{}, false
 		}
@@ -1589,15 +1590,20 @@ func parseSvcParam(field string) (SvcParam, bool) {
 
 func parseMandatorySvcParam(value string) ([]byte, bool) {
 	keys := strings.Split(unquoteSvcParamValue(value), ",")
-	wire := make([]byte, 0, len(keys)*2)
-	for _, keyName := range keys {
+	codes := make([]uint16, len(keys))
+	for i, keyName := range keys {
 		key, ok := svcParamKeyFromString(keyName)
 		if !ok {
 			return nil, false
 		}
-		encoded := make([]byte, 2)
-		PutUint16(encoded, key)
-		wire = append(wire, encoded...)
+		codes[i] = key
+	}
+	// RFC 9460 §8 permits any presentation order. The wire validator
+	// still checks for duplicates and missing parameters.
+	sort.Slice(codes, func(i, j int) bool { return codes[i] < codes[j] })
+	wire := make([]byte, len(codes)*2)
+	for i, code := range codes {
+		PutUint16(wire[i*2:], code)
 	}
 	return wire, true
 }

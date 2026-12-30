@@ -237,9 +237,13 @@ func (t *Tokenizer) emitEOF() Token {
 
 // handleNewline processes line breaks.
 func (t *Tokenizer) handleNewline() Token {
-	// Consume \r\n or just \n
+	// next counts LF, including the LF of CRLF.
 	if t.peek() == '\r' {
 		t.next()
+		if t.peek() != '\n' {
+			t.line++
+			t.col = 1
+		}
 	}
 	if t.peek() == '\n' {
 		t.next()
@@ -498,6 +502,7 @@ func (t *Tokenizer) isNumberStart() bool {
 	start := t.pos
 	pos := start
 	dotCount := 0
+	exponent := false
 
 	// Skip an optional sign, then the first digit(s)
 	if hasSign {
@@ -510,8 +515,16 @@ func (t *Tokenizer) isNumberStart() bool {
 	// Continue scanning through the token
 	for pos < len(t.input) {
 		ch := t.input[pos]
-		// Stop at whitespace or structural characters
-		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == ',' || ch == ']' || ch == '}' || ch == 0 {
+		// A numeric prefix can start a longer plain scalar ("123 Main").
+		if ch == ' ' || ch == '\t' {
+			end := pos
+			for end < len(t.input) && (t.input[end] == ' ' || t.input[end] == '\t') {
+				end++
+			}
+			return end == len(t.input) || strings.ContainsRune("\r\n,#]}:", rune(t.input[end]))
+		}
+		// Stop at line breaks or structural characters
+		if ch == '\n' || ch == '\r' || ch == ',' || ch == ']' || ch == '}' || ch == 0 {
 			break
 		}
 		// A '#' ends the number only when white space separates it (YAML
@@ -532,7 +545,16 @@ func (t *Tokenizer) isNumberStart() bool {
 				break
 			}
 		}
+		if ch == 'e' || ch == 'E' {
+			if exponent {
+				return false
+			}
+			exponent = true
+		}
 		if ch == '.' {
+			if exponent {
+				return false
+			}
 			dotCount++
 			// If we see a second dot, it's not a number
 			if dotCount > 1 {
@@ -655,7 +677,12 @@ func (t *Tokenizer) readScalar() Token {
 		t.next()
 	}
 
-	value := strings.TrimSpace(t.input[start:t.pos])
+	value := strings.Trim(t.input[start:t.pos], " \t")
+
+	// Mapping keys are strings, including region codes such as NO.
+	if t.peek() == ':' {
+		return Token{Type: TokenString, Value: value, Line: t.line, Col: startCol}
+	}
 
 	// Check for special values
 	switch strings.ToLower(value) {

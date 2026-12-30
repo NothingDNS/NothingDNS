@@ -93,11 +93,7 @@ func (n *Node) GetInt(key string) (int, error) {
 
 // GetBool returns a bool value for the given key, or false if not found.
 func (n *Node) GetBool(key string) bool {
-	child := n.Get(key)
-	if child == nil || child.Type != NodeScalar {
-		return false
-	}
-	return child.Value == "true" || child.Value == "yes" || child.Value == "on"
+	return getBool(n, key, false)
 }
 
 // GetSlice returns the children of a sequence node for the given key.

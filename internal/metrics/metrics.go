@@ -330,6 +330,7 @@ func (m *MetricsCollector) Stop() error {
 // flood distinct QTYPE strings and exhaust the Prometheus TSDB's cardinality
 // budget.
 func qtypeToLabel(qtype string) string {
+	qtype = strings.ToUpper(qtype)
 	if _, ok := protocol.StringToType[qtype]; ok {
 		return qtype
 	}
@@ -432,6 +433,7 @@ func (m *MetricsCollector) RecordQueryLatency(qtype string, duration time.Durati
 	}
 	m.latencyMu.Unlock()
 
+	duration = max(duration, 0)
 	ns := duration.Nanoseconds()
 	atomic.AddUint64(&h.totalCount, 1)
 	atomic.AddUint64(&h.sumNs, uint64(ns))
@@ -558,6 +560,8 @@ func (m *MetricsCollector) handleMetrics(w http.ResponseWriter, _ *http.Request)
 }
 
 // render writes all metrics in the Prometheus text format.
+var labelEscapes = strings.NewReplacer(`\`, `\\`, "\n", `\n`, `"`, `\"`)
+
 func (m *MetricsCollector) render(w *bytes.Buffer) {
 	// Uptime
 	uptime := nonNegativeDurationSince(m.startTime, time.Now()).Seconds()
@@ -614,7 +618,7 @@ func (m *MetricsCollector) render(w *bytes.Buffer) {
 	m.mu.RLock()
 	for server, counter := range m.upstreamQueries {
 		if counter != nil {
-			fmt.Fprintf(w, "nothingdns_upstream_queries_total{server=\"%s\"} %d\n", server, atomic.LoadUint64(counter))
+			fmt.Fprintf(w, "nothingdns_upstream_queries_total{server=\"%s\"} %d\n", labelEscapes.Replace(server), atomic.LoadUint64(counter))
 		}
 	}
 	m.mu.RUnlock()
@@ -635,7 +639,7 @@ func (m *MetricsCollector) render(w *bytes.Buffer) {
 		count := atomic.LoadUint64(&h.totalCount)
 		sum := atomic.LoadUint64(&h.sumNs)
 		fmt.Fprintf(w, "nothingdns_query_duration_seconds_bucket{type=\"%s\",le=\"+Inf\"} %d\n", qtype, count)
-		fmt.Fprintf(w, "nothingdns_query_duration_seconds_sum{type=\"%s\"} %.6f\n", qtype, float64(sum)/1e9)
+		fmt.Fprintf(w, "nothingdns_query_duration_seconds_sum{type=\"%s\"} %.9f\n", qtype, float64(sum)/1e9)
 		fmt.Fprintf(w, "nothingdns_query_duration_seconds_count{type=\"%s\"} %d\n", qtype, count)
 	}
 	m.latencyMu.RUnlock()
@@ -774,10 +778,10 @@ func (m *MetricsCollector) Snapshot() DashboardSnapshot {
 	if m.historyCount >= 2 {
 		newest := (m.historyIndex - 1 + m.historySize) % m.historySize
 		prev := (m.historyIndex - 2 + m.historySize) % m.historySize
-		dq := float64(m.historyQueries[newest] - m.historyQueries[prev])
+		current, previous := m.historyQueries[newest], m.historyQueries[prev]
 		dt := float64(m.historyTimestamps[newest] - m.historyTimestamps[prev])
-		if dt > 0 && dq >= 0 {
-			qps = dq / dt
+		if dt > 0 && current >= previous {
+			qps = float64(current-previous) / dt
 			hasRecentRate = true
 		}
 	}

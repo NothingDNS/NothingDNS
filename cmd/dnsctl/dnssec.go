@@ -121,10 +121,17 @@ func cmdDNSSECKeys(_ []string) error {
 			continue
 		}
 		zone, _ := k["zone"].(string)
-		keyTag := jsonValueString(k["key_tag"])
+		// Prefer the API's camelCase fields, preserving legacy responses.
+		field := func(name, legacy string) interface{} {
+			if v, ok := k[name]; ok {
+				return v
+			}
+			return k[legacy]
+		}
+		keyTag := jsonValueString(field("keyTag", "key_tag"))
 		algo := jsonValueString(k["algorithm"])
-		ksk := fmt.Sprintf("%v", k["is_ksk"])
-		zsk := fmt.Sprintf("%v", k["is_zsk"])
+		ksk := fmt.Sprintf("%v", field("isKSK", "is_ksk"))
+		zsk := fmt.Sprintf("%v", field("isZSK", "is_zsk"))
 		fmt.Printf("%-30s %-8s %-9s %-5s %-5s\n", zone, keyTag, algo, ksk, zsk)
 	}
 	return nil

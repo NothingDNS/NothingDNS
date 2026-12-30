@@ -168,10 +168,10 @@ func cmdServer(args []string) error {
 		}
 		if cache, ok := result["cache"].(map[string]interface{}); ok {
 			fmt.Println("  Cache:")
-			fmt.Printf("    Size:     %v\n", cache["size"])
-			fmt.Printf("    Capacity: %v\n", cache["capacity"])
-			fmt.Printf("    Hits:     %v\n", cache["hits"])
-			fmt.Printf("    Misses:   %v\n", cache["misses"])
+			fmt.Printf("    Size:     %s\n", jsonValueString(cache["size"]))
+			fmt.Printf("    Capacity: %s\n", jsonValueString(cache["capacity"]))
+			fmt.Printf("    Hits:     %s\n", jsonValueString(cache["hits"]))
+			fmt.Printf("    Misses:   %s\n", jsonValueString(cache["misses"]))
 			if ratio, ok := cache["hit_ratio"].(float64); ok {
 				fmt.Printf("    Hit Ratio: %.2f%%\n", ratio*100)
 			}

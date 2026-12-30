@@ -357,6 +357,15 @@ var RcodeToString = map[int]string{
 	RcodeNXRRSet:        "NXRRSET",
 	RcodeNotAuth:        "NOTAUTH",
 	RcodeNotZone:        "NOTZONE",
+	RcodeDSOTypeNI:      "DSOTYPENI",
+	RcodeBadVers:        "BADVERS", // Code 16 is BADSIG in the TSIG error field.
+	RcodeBadKey:         "BADKEY",
+	RcodeBadTime:        "BADTIME",
+	RcodeBadMode:        "BADMODE",
+	RcodeBadName:        "BADNAME",
+	RcodeBadAlg:         "BADALG",
+	RcodeBadTrunc:       "BADTRUNC",
+	RcodeBadCookie:      "BADCOOKIE",
 }
 
 // TypeString returns the string representation of a record type.

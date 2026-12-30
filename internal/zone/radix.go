@@ -111,7 +111,17 @@ func splitDomainReversed(name string) []string {
 	// RFC 1035 §2.3.3: domain names are case-insensitive. Normalise both Insert
 	// and Find inputs to lowercase here so a zone inserted as "EXAMPLE.COM."
 	// matches a query for "example.com." and vice versa.
-	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	name = strings.TrimSuffix(name, ".")
+	// Fold only ASCII so distinct wire octets remain distinct.
+	if strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+		b := []byte(name)
+		for i, c := range b {
+			if c >= 'A' && c <= 'Z' {
+				b[i] = c + ('a' - 'A')
+			}
+		}
+		name = string(b)
+	}
 	if name == "" {
 		return []string{"."}
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nothingdns/nothingdns/internal/protocol"
 	"github.com/nothingdns/nothingdns/internal/util"
@@ -50,12 +51,53 @@ type Service struct {
 
 // FullServiceName returns the full DNS-SD service instance name.
 func (s *Service) FullServiceName() string {
-	return fmt.Sprintf("%s.%s.%s.", s.InstanceName, s.ServiceType, s.Domain)
+	return instanceEscaper.Replace(s.InstanceName) + "." + s.ServiceTypeName()
 }
 
 // ServiceTypeName returns the service type enumeration name.
 func (s *Service) ServiceTypeName() string {
-	return fmt.Sprintf("%s.%s.", s.ServiceType, s.Domain)
+	return s.ServiceType + "." + strings.TrimSuffix(s.Domain, ".") + "."
+}
+
+var instanceEscaper = strings.NewReplacer(`\`, `\\`, `.`, `\.`)
+
+// DNS-SD instances are one UTF-8 label, including any spaces or dots.
+func (s *Service) instanceName() (*protocol.Name, error) {
+	n := s.InstanceName
+	if len(n) == 0 || len(n) > protocol.MaxLabelLength || !utf8.ValidString(n) || strings.ContainsAny(n, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid service instance %q", n)
+	}
+	suffix, err := protocol.ParseName(s.ServiceTypeName())
+	if err != nil {
+		return nil, err
+	}
+	defer suffix.Release()
+	if len(n)+1+suffix.WireLength() > protocol.MaxNameLength {
+		return nil, fmt.Errorf("service name too long")
+	}
+	return protocol.NewName(append([]string{n}, suffix.LabelsSlice()...), true), nil
+}
+
+// DNS equality folds only ASCII letters and ignores the final root dot.
+func dnsKey(name string) string {
+	b := []byte(strings.TrimSuffix(name, "."))
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// Keep the caller's spelling in announcements.
+func registeredName[T any](entries map[string]T, name string) string {
+	key := dnsKey(name)
+	for existing := range entries {
+		if dnsKey(existing) == key {
+			return existing
+		}
+	}
+	return name
 }
 
 func cloneService(s *Service) *Service {
@@ -280,14 +322,25 @@ func (r *Responder) RegisterService(svc *Service) error {
 		svc.TTL = ServiceTTL
 	}
 	stored := cloneService(svc)
+	srv, err := serviceSRVRecord(stored, stored.TTL)
+	if err != nil {
+		return err
+	}
+	srv.Release()
+	txt, err := serviceTXTRecord(stored, stored.TTL)
+	if err != nil {
+		return err
+	}
+	txt.Release()
 
 	// Probe the name whose SRV/TXT records this service claims (RFC 6762
 	// §8.1). HostName is only the SRV target, owned by that host.
-	if err := r.probeHostname(stored.FullServiceName()); err != nil {
+	if err := r.probeName(stored.FullServiceName(), stored); err != nil {
 		return fmt.Errorf("service name probe failed: %w", err)
 	}
 
 	r.servicesMu.Lock()
+	delete(r.services, registeredName(r.services, stored.FullServiceName()))
 	r.services[stored.FullServiceName()] = stored
 	r.servicesMu.Unlock()
 
@@ -311,6 +364,7 @@ func (r *Responder) RegisterService(svc *Service) error {
 // UnregisterService removes a service from advertisement.
 func (r *Responder) UnregisterService(fullName string) {
 	r.servicesMu.Lock()
+	fullName = registeredName(r.services, fullName)
 	svc := r.services[fullName]
 	delete(r.services, fullName)
 	r.servicesMu.Unlock()
@@ -326,9 +380,17 @@ func (r *Responder) UnregisterService(fullName string) {
 // RegisterHostname registers a local hostname with its IP address.
 func (r *Responder) RegisterHostname(hostname string, ip net.IP) error {
 	// Ensure hostname ends with .local
-	if !strings.HasSuffix(hostname, ".local") && !strings.HasSuffix(hostname, ".local.") {
-		hostname = hostname + ".local."
+	if !strings.HasSuffix(dnsKey(hostname), ".local") {
+		hostname = strings.TrimSuffix(hostname, ".") + ".local."
 	}
+	if ip.To16() == nil {
+		return fmt.Errorf("invalid IP address")
+	}
+	name, err := protocol.ParseName(hostname)
+	if err != nil {
+		return err
+	}
+	name.Release()
 
 	// Probe for conflicts
 	if err := r.probeHostname(hostname); err != nil {
@@ -337,6 +399,7 @@ func (r *Responder) RegisterHostname(hostname string, ip net.IP) error {
 
 	r.hostnamesMu.Lock()
 	storedIP := append(net.IP(nil), ip...)
+	delete(r.hostnames, registeredName(r.hostnames, hostname))
 	r.hostnames[hostname] = storedIP
 	r.hostnamesMu.Unlock()
 
@@ -535,7 +598,7 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 		if c := q.QClass &^ 0x8000; c != protocol.ClassIN && c != protocol.ClassANY {
 			continue
 		}
-		qs = append(qs, mdnsQuestion{strings.ToLower(strings.TrimSuffix(q.Name.String(), ".")), q.QType})
+		qs = append(qs, mdnsQuestion{dnsKey(q.Name.EscapedString()), q.QType})
 		// RFC 6762 §5.4: the top bit of the class asks for a unicast reply.
 		if q.QClass&0x8000 == 0 {
 			unicast = false
@@ -566,7 +629,7 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 		if r.isPending(false, hostname) {
 			continue
 		}
-		host := strings.ToLower(strings.TrimSuffix(hostname, "."))
+		host := dnsKey(hostname)
 		// The address type that answers: A for IPv4, AAAA for IPv6. An
 		// AAAA question for an IPv4-only host gets no A record.
 		have := uint16(protocol.TypeAAAA)
@@ -593,8 +656,8 @@ func (r *Responder) handleQuery(data []byte, src *net.UDPAddr) {
 		if r.isPending(true, key) {
 			continue
 		}
-		stype := strings.ToLower(strings.TrimSuffix(svc.ServiceTypeName(), "."))
-		full := strings.ToLower(strings.TrimSuffix(svc.FullServiceName(), "."))
+		stype := dnsKey(svc.ServiceTypeName())
+		full := dnsKey(svc.FullServiceName())
 		for _, q := range qs {
 			if q.name == stype || q.name == full {
 				r.sendServiceResponse(svc, dst, lq)
@@ -708,7 +771,7 @@ func (r *Responder) sendPTRRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 
 // servicePTRRecord builds "<type>.<domain>. PTR <instance full name>".
 func servicePTRRecord(svc *Service, ttl uint32) (*protocol.ResourceRecord, error) {
-	target, err := protocol.ParseName(svc.FullServiceName())
+	target, err := svc.instanceName()
 	if err != nil {
 		return nil, err
 	}
@@ -798,12 +861,22 @@ func (r *Responder) sendSRVRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 // serviceSRVRecord builds the instance's SRV record (RFC 2782). The goodbye
 // uses it too, so it repeats the announced rdata (RFC 6762 §10.1).
 func serviceSRVRecord(svc *Service, ttl uint32) (*protocol.ResourceRecord, error) {
+	if svc.Port < 0 || svc.Port > 65535 {
+		return nil, fmt.Errorf("invalid service port %d", svc.Port)
+	}
+	if svc.HostName == "" {
+		return nil, fmt.Errorf("missing SRV target")
+	}
 	target, err := protocol.ParseName(svc.HostName)
 	if err != nil {
 		return nil, err
 	}
-	return protocol.NewResourceRecord(svc.FullServiceName(), protocol.TypeSRV, protocol.ClassIN, ttl,
-		&protocol.RDataSRV{Port: uint16(svc.Port), Target: target})
+	owner, err := svc.instanceName()
+	if err != nil {
+		target.Release()
+		return nil, err
+	}
+	return &protocol.ResourceRecord{Name: owner, Type: protocol.TypeSRV, Class: protocol.ClassIN, TTL: ttl, Data: &protocol.RDataSRV{Port: uint16(svc.Port), Target: target}}, nil
 }
 
 // sendTXTRecord sends a TXT record response.
@@ -833,7 +906,19 @@ func (r *Responder) sendTXTRecord(svc *Service, dst *net.UDPAddr, lq *legacyQuer
 // to a peer. A "txtvers" key goes first (RFC 6763 §6.7).
 func serviceTXTRecord(svc *Service, ttl uint32) (*protocol.ResourceRecord, error) {
 	keys := make([]string, 0, len(svc.TXT))
-	for k := range svc.TXT {
+	seen := make(map[string]bool, len(svc.TXT))
+	for k, v := range svc.TXT {
+		if len(k)+1+len(v) > 255 {
+			return nil, fmt.Errorf("TXT string exceeds 255 bytes")
+		}
+		if k == "" || strings.IndexFunc(k, func(c rune) bool { return c < 0x20 || c > 0x7e || c == '=' }) >= 0 {
+			return nil, fmt.Errorf("invalid TXT key %q", k)
+		}
+		folded := strings.ToLower(k)
+		if seen[folded] {
+			return nil, fmt.Errorf("duplicate TXT key %q", k)
+		}
+		seen[folded] = true
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -851,8 +936,11 @@ func serviceTXTRecord(svc *Service, ttl uint32) (*protocol.ResourceRecord, error
 	if len(txtStrings) == 0 {
 		txtStrings = []string{""}
 	}
-	return protocol.NewResourceRecord(svc.FullServiceName(), protocol.TypeTXT, protocol.ClassIN, ttl,
-		&protocol.RDataTXT{Strings: txtStrings})
+	owner, err := svc.instanceName()
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.ResourceRecord{Name: owner, Type: protocol.TypeTXT, Class: protocol.ClassIN, TTL: ttl, Data: &protocol.RDataTXT{Strings: txtStrings}}, nil
 }
 
 // sendQuery sends an mDNS query.
@@ -866,6 +954,10 @@ func (r *Responder) sendQuery(name string, qtype uint16) {
 		return
 	}
 
+	r.sendQuestion(q)
+}
+
+func (r *Responder) sendQuestion(q *protocol.Question) {
 	msg := protocol.NewMessage(protocol.Header{
 		ID:      0, // RFC 6762 §18.1: zero in multicast messages
 		Flags:   protocol.NewQueryFlags(),
@@ -1024,13 +1116,17 @@ func (r *Responder) announceHostname(hostname string, ip net.IP) {
 
 // probeHostname probes for hostname conflicts (RFC 6762 Section 8.1).
 func (r *Responder) probeHostname(hostname string) error {
+	return r.probeName(hostname, nil)
+}
+
+func (r *Responder) probeName(hostname string, svc *Service) error {
 	r.probeMu.Lock()
 	defer r.probeMu.Unlock()
 
 	if r.probedHostnames[hostname] {
 		return nil // Already probed
 	}
-	if conflict, _ := r.probeLocked(hostname, nil); conflict {
+	if conflict, _ := r.probeLocked(hostname, nil, svc); conflict {
 		return fmt.Errorf("%s is already in use on the link", hostname)
 	}
 	r.probedHostnames[hostname] = true
@@ -1039,11 +1135,11 @@ func (r *Responder) probeHostname(hostname string) error {
 
 // reprobe probes name even if it was probed before, under one probeMu hold.
 // It reports a conflict, and whether stopCh closed before the window ended.
-func (r *Responder) reprobe(name string, stopCh <-chan struct{}) (conflict, stopped bool) {
+func (r *Responder) reprobe(name string, stopCh <-chan struct{}, svc *Service) (conflict, stopped bool) {
 	r.probeMu.Lock()
 	defer r.probeMu.Unlock()
 	delete(r.probedHostnames, name)
-	conflict, stopped = r.probeLocked(name, stopCh)
+	conflict, stopped = r.probeLocked(name, stopCh, svc)
 	if !conflict && !stopped {
 		r.probedHostnames[name] = true
 	}
@@ -1053,12 +1149,12 @@ func (r *Responder) reprobe(name string, stopCh <-chan struct{}) (conflict, stop
 // probeLocked sends the three probes for hostname and reports whether a
 // conflicting response arrived, and whether stopCh (nil: never) closed first.
 // The caller holds probeMu.
-func (r *Responder) probeLocked(hostname string, stopCh <-chan struct{}) (conflict, stopped bool) {
+func (r *Responder) probeLocked(hostname string, stopCh <-chan struct{}, svc *Service) (conflict, stopped bool) {
 	// RFC 6762 §8.1: from the first probe until 250 ms after the third,
 	// any response with a record of that name, of any type, is a conflict
 	// and the host MUST defer. Responses from before the first probe are
 	// ignored, so the name is listed only now.
-	key := strings.ToLower(strings.TrimSuffix(hostname, "."))
+	key := dnsKey(hostname)
 	r.probingMu.Lock()
 	if r.probing == nil {
 		r.probing = make(map[string]bool)
@@ -1068,7 +1164,11 @@ func (r *Responder) probeLocked(hostname string, stopCh <-chan struct{}) (confli
 
 	// Send probe queries
 	for i := 0; i < 3 && !stopped; i++ {
-		r.sendQuery(hostname, protocol.TypeANY)
+		if svc == nil {
+			r.sendQuery(hostname, protocol.TypeANY)
+		} else if owner, err := svc.instanceName(); err == nil {
+			r.sendQuestion(&protocol.Question{Name: owner, QType: protocol.TypeANY, QClass: protocol.ClassIN})
+		}
 		t := time.NewTimer(ProbeInterval)
 		select {
 		case <-t.C:
@@ -1146,7 +1246,7 @@ func (r *Responder) claimRegistered(stopCh <-chan struct{}, hosts map[string]net
 	claimedSvcs := make(map[string]*Service)
 
 	for name, ip := range hosts {
-		conflict, stopped := r.reprobe(name, stopCh)
+		conflict, stopped := r.reprobe(name, stopCh, nil)
 		if conflict {
 			r.hostnamesMu.Lock()
 			if cur, ok := r.hostnames[name]; ok && cur.Equal(ip) {
@@ -1169,7 +1269,7 @@ func (r *Responder) claimRegistered(stopCh <-chan struct{}, hosts map[string]net
 		}
 	}
 	for key, svc := range svcs {
-		conflict, stopped := r.reprobe(svc.FullServiceName(), stopCh)
+		conflict, stopped := r.reprobe(svc.FullServiceName(), stopCh, svc)
 		if conflict {
 			r.servicesMu.Lock()
 			if r.services[key] == svc {
@@ -1235,7 +1335,7 @@ func (r *Responder) noteProbeConflicts(data []byte) {
 		if rr == nil || rr.Name == nil {
 			continue
 		}
-		name := strings.ToLower(strings.TrimSuffix(rr.Name.String(), "."))
+		name := dnsKey(rr.Name.EscapedString())
 		if _, ok := r.probing[name]; ok {
 			r.probing[name] = true
 		}
@@ -1313,7 +1413,7 @@ func (c *Cache) Add(svc *Service) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.entries[strings.ToLower(svc.FullServiceName())] = &cacheEntry{
+	c.entries[dnsKey(svc.FullServiceName())] = &cacheEntry{
 		service:   cloneService(svc),
 		expiresAt: time.Now().Add(time.Duration(svc.TTL) * time.Second),
 	}
@@ -1328,7 +1428,7 @@ func (c *Cache) getAt(fullName string, now time.Time) *Service {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	entry, ok := c.entries[strings.ToLower(fullName)]
+	entry, ok := c.entries[dnsKey(fullName)]
 	if !ok || mdnsCacheExpiredAt(now, entry.expiresAt) {
 		return nil
 	}
@@ -1346,7 +1446,7 @@ func (c *Cache) getServicesAt(serviceType string, now time.Time) []*Service {
 
 	var result []*Service
 	for _, entry := range c.entries {
-		if strings.EqualFold(entry.service.ServiceType, serviceType) && !mdnsCacheExpiredAt(now, entry.expiresAt) {
+		if dnsKey(entry.service.ServiceType) == dnsKey(serviceType) && !mdnsCacheExpiredAt(now, entry.expiresAt) {
 			result = append(result, cloneService(entry.service))
 		}
 	}
