@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -246,7 +247,7 @@ func (n *Name) HasPrefix(prefix []string) bool {
 		return false
 	}
 	for i, label := range prefix {
-		if !strings.EqualFold(label, labels[i]) {
+		if compareLabel(label, labels[i]) != 0 {
 			return false
 		}
 	}
@@ -272,7 +273,7 @@ func (n *Name) HasSuffix(suffix []string) bool {
 	}
 	offset := len(labels) - len(suffix)
 	for i, label := range suffix {
-		if !strings.EqualFold(label, labels[offset+i]) {
+		if compareLabel(label, labels[offset+i]) != 0 {
 			return false
 		}
 	}
@@ -298,7 +299,7 @@ func (n *Name) Equal(other *Name) bool {
 		return false
 	}
 	for i := range labelsA {
-		if !strings.EqualFold(labelsA[i], labelsB[i]) {
+		if compareLabel(labelsA[i], labelsB[i]) != 0 {
 			return false
 		}
 	}
@@ -609,6 +610,20 @@ func UnpackName(buf []byte, offset int) (*Name, int, error) {
 	}
 }
 
+// DNS case folding applies only to ASCII letters, even in UTF-8 labels.
+func compareLabel(a, b string) int {
+	for i := 0; i < min(len(a), len(b)); i++ {
+		x, y := toLower(a[i]), toLower(b[i])
+		if x < y {
+			return -1
+		}
+		if x > y {
+			return 1
+		}
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
 // toLower converts a byte to lowercase if it's an uppercase letter.
 func toLower(b byte) byte {
 	if b >= 'A' && b <= 'Z' {
@@ -698,6 +713,13 @@ func CanonicalWireName(name string) []byte {
 		start++
 	}
 	for end > start && (name[end-1] == ' ' || name[end-1] == '\t') {
+		slashes := 0
+		for i := end - 2; i >= start && name[i] == '\\'; i-- {
+			slashes++
+		}
+		if slashes%2 == 1 {
+			break
+		}
 		end--
 	}
 	// Trim surrounding whitespace only. The trailing root dot is NOT
@@ -755,7 +777,11 @@ func appendCanonicalLabel(wire []byte, label string) []byte {
 					continue
 				}
 			}
-			// `\X` quotes X; a `\DDD` with a value > 255 keeps its bytes.
+			if isASCIIDigit(label[i+1]) {
+				decoded = append(decoded, c)
+				i++
+				continue
+			}
 			decoded = append(decoded, label[i+1])
 			i += 2
 			continue
@@ -842,10 +868,7 @@ func CompareNames(a, b *Name) int {
 	i, j := len(aLabels)-1, len(bLabels)-1
 
 	for i >= 0 && j >= 0 {
-		cmp := strings.Compare(
-			strings.ToLower(aLabels[i]),
-			strings.ToLower(bLabels[j]),
-		)
+		cmp := compareLabel(aLabels[i], bLabels[j])
 		if cmp != 0 {
 			return cmp
 		}

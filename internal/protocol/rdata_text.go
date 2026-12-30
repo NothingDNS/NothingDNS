@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -291,7 +292,7 @@ func parseCAARData(rdata string) RData {
 		tag, value = quoted[1], quoted[2]
 	}
 	// RFC 8659 §4.1.1: the tag is one or more ASCII letters and digits.
-	if tag == "" {
+	if tag == "" || len(tag) > 255 {
 		return nil
 	}
 	for i := 0; i < len(tag); i++ {
@@ -529,12 +530,17 @@ func parseAPLItem(field string) (APLItem, bool) {
 			return APLItem{}, false
 		}
 		ip := net.ParseIP(addressPart)
-		if ip == nil || ip.To4() != nil {
+		if ip == nil || !strings.Contains(addressPart, ":") {
 			return APLItem{}, false
 		}
 		item.Address = trimAPLAddress(ip.To16())
 	default:
-		return APLItem{}, false
+		// aplAddressString emits opaque families as hex, including zero octets.
+		address, err := hex.DecodeString(addressPart)
+		if err != nil || len(address) > 127 {
+			return APLItem{}, false
+		}
+		item.Address = address
 	}
 	return item, true
 }
@@ -825,7 +831,7 @@ func parseIPSECKEYRData(rdata string) RData {
 		rd.Gateway = append([]byte(nil), ip...)
 	case 2:
 		ip := net.ParseIP(fields[3])
-		if ip == nil || ip.To4() != nil {
+		if ip == nil || !strings.Contains(fields[3], ":") {
 			return nil
 		}
 		rd.Gateway = append([]byte(nil), ip.To16()...)
@@ -1443,8 +1449,42 @@ func parseHTTPSRData(rdata string) RData {
 	return rd
 }
 
+// Keep quoted parameter values intact for unquoteSvcParamValue.
+func splitSvcFields(text string) []string {
+	if !strings.ContainsRune(text, '"') {
+		return strings.Fields(text)
+	}
+	var fields []string
+	start := -1
+	quoted, escaped := false, false
+	for i, c := range text {
+		if !quoted && unicode.IsSpace(c) {
+			if start >= 0 {
+				fields = append(fields, text[start:i])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && c == '\\':
+			escaped = true
+		case c == '"':
+			quoted = !quoted
+		}
+	}
+	if start >= 0 {
+		fields = append(fields, text[start:])
+	}
+	return fields
+}
+
 func parseSVCBFields(rdata string) (uint16, *Name, []SvcParam, bool) {
-	fields := strings.Fields(rdata)
+	fields := splitSvcFields(rdata)
 	if len(fields) < 2 {
 		return 0, nil, nil, false
 	}
@@ -1609,7 +1649,7 @@ func parseIPHintSvcParam(value string, ipv6 bool) ([]byte, bool) {
 		}
 		if ipv6 {
 			addr := ip.To16()
-			if addr == nil || ip.To4() != nil {
+			if addr == nil || !strings.Contains(part, ":") {
 				return nil, false
 			}
 			wire = append(wire, addr...)
@@ -1658,7 +1698,11 @@ func RDataPacksText(rd RData) bool {
 	if rd == nil {
 		return false
 	}
-	buf := make([]byte, rd.Len())
+	n := rd.Len()
+	if n < 0 || n > 65535 {
+		return false
+	}
+	buf := make([]byte, n)
 	_, err := rd.Pack(buf, 0)
 	return err == nil
 }

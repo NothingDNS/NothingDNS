@@ -2,6 +2,7 @@ package zone
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -182,7 +184,7 @@ type SRVRecord struct {
 // NewZone creates a new empty zone.
 func NewZone(origin string) *Zone {
 	return &Zone{
-		Origin:  canonicalize(origin),
+		Origin:  strings.ToLower(canonicalize(origin)),
 		Records: make(map[string][]Record),
 	}
 }
@@ -370,8 +372,9 @@ func (p *parser) skipRecord(record Record, reason string) {
 // pendingTTL names a record stored with no TTL available (no $TTL, no earlier
 // explicit TTL): it takes the SOA minimum once the file has been read.
 type pendingTTL struct {
-	name string
-	idx  int
+	name    string
+	idx     int
+	nsIndex int // position before handleSpecialRecord appends an NS
 }
 
 // parse performs the actual parsing.
@@ -426,10 +429,11 @@ func (p *parser) parse() (*Zone, error) {
 				// Strip the continuation parens quote-aware: only unquoted
 				// parens are line-continuation markers; quoted parens are
 				// record content.
-				stripped := make([]rune, 0, len(combined))
+				stripped := make([]byte, 0, len(combined))
 				inQuote = false
 				escape = false
-				for _, ch := range combined {
+				for i := 0; i < len(combined); i++ {
+					ch := combined[i]
 					if escape {
 						stripped = append(stripped, ch)
 						escape = false
@@ -466,7 +470,7 @@ func (p *parser) parse() (*Zone, error) {
 
 		// Handle control entries ($ORIGIN, $TTL, $INCLUDE)
 		if strings.HasPrefix(line, "$") {
-			if err := p.handleControl(line); err != nil {
+			if err := p.handleControl(stripZoneComment(line)); err != nil {
 				return nil, fmt.Errorf("%s:%d: %w", p.filename, p.lineNum, err)
 			}
 			continue
@@ -531,22 +535,25 @@ func (p *parser) parse() (*Zone, error) {
 	if p.apex != "" && p.includeDepth == 0 {
 		p.zone.Origin = p.apex
 	}
-	if p.includeDepth == 0 {
-		p.dropOutOfZone()
-	}
 	if p.includeDepth == 0 && len(p.pendingTTL) > 0 && p.zone.SOA != nil {
 		min := p.zone.SOA.Minimum
 		for _, pt := range p.pendingTTL {
 			if recs := p.zone.Records[pt.name]; pt.idx < len(recs) {
 				recs[pt.idx].TTL = min
+				if recs[pt.idx].Type == "NS" {
+					p.zone.NS[pt.nsIndex].TTL = min
+				}
 				if recs[pt.idx].Type == "SOA" {
 					p.zone.SOA.TTL = min
 				}
 			}
 		}
-		if p.zone.DefaultTTL == 0 {
+		if !p.sawTTL && p.zone.DefaultTTL == 0 {
 			p.zone.DefaultTTL = min
 		}
+	}
+	if p.includeDepth == 0 {
+		p.dropOutOfZone()
 	}
 	return p.zone, nil
 }
@@ -579,8 +586,7 @@ func (p *parser) dropOutOfZone() {
 		}
 		delete(p.zone.Records, name)
 	}
-	// pendingTTL indexes Records by owner; entries of dropped owners now
-	// miss their slice and are skipped by the bounds check that applies them.
+	p.zone.NS = slices.DeleteFunc(p.zone.NS, func(ns NSRecord) bool { return !nameInZone(ns.Name, origin) })
 }
 
 // handleControl handles control entries like $ORIGIN, $TTL, $INCLUDE.
@@ -720,6 +726,8 @@ func (p *parser) handleInclude(args []string) error {
 		zone:         p.zone,
 		lastOwner:    p.lastOwner,
 		includeDepth: p.includeDepth + 1,
+		apex:         p.apex,
+		lenient:      p.lenient,
 		sawTTL:       p.sawTTL,
 		lastTTL:      p.lastTTL,
 		haveLastTTL:  p.haveLastTTL,
@@ -731,6 +739,8 @@ func (p *parser) handleInclude(args []string) error {
 	}
 	p.pendingTTL = append(p.pendingTTL, child.pendingTTL...)
 	p.lastTTL, p.haveLastTTL = child.lastTTL, child.haveLastTTL
+	p.sawTTL = child.sawTTL
+	p.apex = child.apex
 
 	// Restore the origin after the included file has been parsed
 	p.zone.Origin = savedOrigin
@@ -927,6 +937,9 @@ func applyGenerateModifier(iter int, modifier string) (string, error) {
 		radix = parts[2] // "X" is upper-case hex
 	}
 
+	if offset > 0 && iter > math.MaxInt-offset {
+		return "", fmt.Errorf("offset %d overflows iterator %d", offset, iter)
+	}
 	val := iter + offset
 
 	var format string
@@ -1029,7 +1042,7 @@ func (p *parser) parseRecordOwned(line string, ownerInherited bool) error {
 	}
 
 	// Split into fields
-	fields := parseFields(line)
+	fields, firstQuoted := parseRecordFields(line)
 	if len(fields) < 2 {
 		return fmt.Errorf("invalid record format")
 	}
@@ -1104,7 +1117,17 @@ func (p *parser) parseRecordOwned(line string, ownerInherited bool) error {
 	// "www.example.com. CNAME target." — a name in the root zone — instead of
 	// target.example.com., and the same applied to NS/MX/SRV/SOA/PTR/DNAME
 	// targets. Absolute names and "." are returned unchanged by makeAbsolute.
-	if fieldIdx < len(fields) {
+	if fieldIdx < len(fields) && fieldIdx != firstQuoted && fields[fieldIdx] == `\#` {
+		// RFC 3597 octets are already absolute and have no presentation fields.
+		record.RData = strings.Join(fields[fieldIdx:], " ")
+		if rd := protocol.ParseRDataText(record.Type, record.RData); rd != nil {
+			if _, raw := rd.(*protocol.RDataRaw); !raw {
+				if text := rd.String(); sameWireData(rd, protocol.ParseRDataText(record.Type, text)) {
+					record.RData = text
+				}
+			}
+		}
+	} else if fieldIdx < len(fields) {
 		p.absolutizeRDataNames(record.Type, fields[fieldIdx:])
 		// Character-string types (TXT/SPF/DKIM) carry a SEQUENCE of
 		// character-strings (RFC 1035 §3.3.14), and parseFields has just
@@ -1115,6 +1138,13 @@ func (p *parser) parseRecordOwned(line string, ownerInherited bool) error {
 		// the zone file and a DKIM/SPF value split across strings is published
 		// with a space inside it (RFC 6376 §3.6.1). Re-quote each field so the
 		// stored text keeps the boundaries.
+		if record.Type == "SVCB" || record.Type == "HTTPS" {
+			for i := fieldIdx + 2; i < len(fields); i++ {
+				if k, v, ok := strings.Cut(fields[i], "="); ok && !strings.HasPrefix(v, "\"") && strings.ContainsAny(v, " \t") {
+					fields[i] = k + "=" + strconv.Quote(v)
+				}
+			}
+		}
 		quoteCharacterStringFields(record.Type, fields[fieldIdx:])
 		normalizeSOATimers(record.Type, fields[fieldIdx:])
 		record.RData = strings.Join(fields[fieldIdx:], " ")
@@ -1176,7 +1206,7 @@ func (p *parser) parseRecordOwned(line string, ownerInherited bool) error {
 	// Store the record
 	p.zone.Records[absName] = append(p.zone.Records[absName], record)
 	if implicit {
-		p.pendingTTL = append(p.pendingTTL, pendingTTL{absName, len(p.zone.Records[absName]) - 1})
+		p.pendingTTL = append(p.pendingTTL, pendingTTL{name: absName, idx: len(p.zone.Records[absName]) - 1, nsIndex: len(p.zone.NS)})
 	}
 
 	// Handle special records
@@ -1185,6 +1215,18 @@ func (p *parser) parseRecordOwned(line string, ownerInherited bool) error {
 	}
 
 	return nil
+}
+
+// Keep RFC 3597 text when presentation would lose wire information,
+// for example a literal dot inside an MX exchange label.
+func sameWireData(a, b protocol.RData) bool {
+	if b == nil || a.Len() != b.Len() {
+		return false
+	}
+	x, y := make([]byte, a.Len()), make([]byte, b.Len())
+	n, e := a.Pack(x, 0)
+	m, f := b.Pack(y, 0)
+	return e == nil && f == nil && bytes.Equal(x[:n], y[:m])
 }
 
 // characterStringRDataTypes lists the record types whose RDATA is a sequence of
@@ -1305,7 +1347,7 @@ func rdataNameIndices(rtype string, rdataFields []string) []int {
 	case "IPSECKEY":
 		// RFC 4025 §2.2: the gateway field (index 3) is a domain name
 		// only for gateway type 3; types 0/1/2 are ".", IPv4 or IPv6.
-		if len(rdataFields) >= 4 && rdataFields[1] == "3" {
+		if len(rdataFields) >= 4 && strings.TrimLeft(rdataFields[1], "0") == "3" {
 			return []int{3}
 		}
 	case "HIP":
@@ -1336,7 +1378,7 @@ func (p *parser) handleSpecialRecord(name string, record Record) error {
 		}
 		// F731: an SOA before the first $ORIGIN names the apex; a later
 		// $ORIGIN only starts a section of the zone.
-		if p.apex == "" && p.includeDepth == 0 {
+		if p.apex == "" {
 			p.apex = strings.ToLower(canonicalize(name))
 		}
 	case "NS":
@@ -1402,6 +1444,14 @@ func (p *parser) parseSOA(name string, record Record) error {
 
 // parseFields splits a line into fields, handling quoted strings.
 func parseFields(line string) []string {
+	fields, _ := parseRecordFields(line)
+	return fields
+}
+
+// Preserve the first quoted field index to distinguish a literal TXT
+// character-string from an unquoted RFC 3597 marker.
+func parseRecordFields(line string) ([]string, int) {
+	firstQuoted := -1
 	var fields []string
 	var current strings.Builder
 	inQuotes := false
@@ -1449,7 +1499,18 @@ func parseFields(line string) []string {
 				inQuotes = false
 				inlineQuote = false
 			} else {
-				// Start of quoted string
+				// Service parameters emitted by protocol use strconv.Quote.
+				// Keep these quoted through export and decode them only in protocol.
+				if strings.EqualFold(current.String(), "alpn=") || strings.EqualFold(current.String(), "dohpath=") {
+					if quoted, err := strconv.QuotedPrefix(line[i-1:]); err == nil && strings.ContainsAny(quoted, "\\;() \t'\x60") {
+						current.WriteString(quoted)
+						i += len(quoted) - 1
+						continue
+					}
+				}
+				if firstQuoted < 0 {
+					firstQuoted = len(fields)
+				}
 				if current.Len() > 0 {
 					if strings.HasSuffix(current.String(), "=") {
 						inlineQuote = true
@@ -1503,7 +1564,7 @@ func parseFields(line string) []string {
 		fields = append(fields, current.String())
 	}
 
-	return fields
+	return fields, firstQuoted
 }
 
 // isType checks if a field is a valid record type.
@@ -1778,6 +1839,22 @@ func (z *Zone) rebuildENTIndexLocked() {
 	z.entNames = ents
 }
 
+// zoneParent returns the parent of an absolute name. Only the root
+// itself has no parent.
+func zoneParent(name string) string {
+	if name == "." {
+		return ""
+	}
+	_, parent, ok := strings.Cut(name, ".")
+	if !ok {
+		return ""
+	}
+	if parent == "" {
+		return "."
+	}
+	return parent
+}
+
 // LookupWildcard performs RFC 4592 wildcard matching for a query name.
 // It is called only after an exact match has failed and the name does not
 // exist in the zone (not a NODATA situation).
@@ -1820,11 +1897,10 @@ func (z *Zone) LookupWildcard(name, rrtype string) (records []Record, wildcardNa
 		if current == origin || current == "." {
 			break
 		}
-		dot := strings.IndexByte(current, '.')
-		if dot < 0 || dot+1 >= len(current) {
+		parent := zoneParent(current)
+		if parent == "" {
 			break
 		}
-		parent := current[dot+1:]
 		if !nameInZone(parent, origin) {
 			break
 		}
@@ -1840,7 +1916,7 @@ func (z *Zone) LookupWildcard(name, rrtype string) (records []Record, wildcardNa
 
 	// Step 2: the source of synthesis is the wildcard at the closest encloser,
 	// and nowhere else (RFC 4592 §2.2.1).
-	wildcard := "*." + closestEncloser
+	wildcard := "*." + strings.TrimPrefix(closestEncloser, ".")
 	recs, ok := z.Records[wildcard]
 	if !ok || len(recs) == 0 {
 		return nil, "", false
@@ -1894,11 +1970,10 @@ func (z *Zone) FindDelegation(name string) (nsRecords []Record, delegationPoint 
 	var intermediates []string
 	current := name
 	for {
-		dot := strings.IndexByte(current, '.')
-		if dot < 0 || dot+1 >= len(current) {
+		parent := zoneParent(current)
+		if parent == "" {
 			break
 		}
-		parent := current[dot+1:]
 		if parent == origin {
 			// current is one label beyond origin — this IS an intermediate
 			intermediates = append(intermediates, current)
@@ -1951,7 +2026,7 @@ func (z *Zone) FindDNAME(name string) (dnameRecord Record, synthCNAMETarget stri
 	origin := strings.ToLower(z.Origin)
 
 	// Name must be within this zone
-	if !nameInZone(name, origin) {
+	if name == origin || !nameInZone(name, origin) {
 		return Record{}, "", false
 	}
 
@@ -1960,16 +2035,18 @@ func (z *Zone) FindDNAME(name string) (dnameRecord Record, synthCNAMETarget stri
 	// owner, so start at the query's immediate parent and include the origin.
 	current := name
 	for {
-		dot := strings.IndexByte(current, '.')
-		if dot < 0 || dot+1 >= len(current) {
+		parent := zoneParent(current)
+		if parent == "" {
 			break
 		}
-		parent := current[dot+1:]
 		for _, rec := range z.Records[parent] {
 			if strings.ToUpper(rec.Type) == "DNAME" {
 				// Synthesize CNAME target: replace DNAME owner suffix with target
 				dnameOwner := parent
-				synthTarget := strings.TrimSuffix(name, dnameOwner) + rec.RData
+				synthTarget := strings.TrimSuffix(name, strings.TrimPrefix(dnameOwner, "."))
+				if rec.RData != "." {
+					synthTarget += rec.RData
+				}
 				rec.Name = parent
 				return rec, synthTarget, true
 			}
@@ -1990,6 +2067,9 @@ func (z *Zone) FindGlue(nsName string) []Record {
 	defer z.mu.RUnlock()
 
 	nsName = strings.ToLower(canonicalize(nsName))
+	if !nameInZone(nsName, z.Origin) {
+		return nil
+	}
 	var glue []Record
 	for _, rec := range z.Records[nsName] {
 		t := strings.ToUpper(rec.Type)

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 )
 
@@ -283,6 +284,9 @@ func (r *RDataIPSECKEY) String() string {
 	switch r.GatewayType {
 	case 1, 2:
 		gateway = net.IP(r.Gateway).String()
+		if r.GatewayType == 2 && len(r.Gateway) == 16 {
+			gateway = netip.AddrFrom16([16]byte(r.Gateway)).String()
+		}
 	case 3:
 		if r.GatewayName != nil {
 			gateway = r.GatewayName.String()

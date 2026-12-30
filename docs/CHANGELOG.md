@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DNS over QUIC: an answer that took 30 seconds or more to find was not sent**, for example SERVFAIL for a silent upstream server with `resolution.timeout: 15s`. The limit of 30 seconds now applies to the sending only.
 - **DNS over QUIC: one query waiting for an upstream server delayed a shutdown**, by about 9 seconds with the default settings and longer with a larger `resolution.timeout`, possibly beyond the point at which Docker or systemd kills the server.
 - **DNS over QUIC: a message without a question got no answer.** It gets FORMERR now, as over the other transports.
+- **Some records changed or got lost on the way to a secondary or into a saved zone file**, for example `AAAA ::ffff:192.0.2.1`: the secondary loaded the zone without that record and without a warning.
+- **Zone files with valid records were refused, or served with other data**: `TXT \# 2 0161` (RFC 3597 notation) was served as the text itself, `MX \# …`, service parameters with spaces (`alpn="a b"`) and an IPv4-mapped `ipv6hint` were errors, and so was a zone whose SOA record is in a file loaded with `$INCLUDE`.
+- **Turning the cache off while answers were being stored could leave some of them in it.** Flushing the name `.` from the cache removed nothing.
 
 ### Added
 

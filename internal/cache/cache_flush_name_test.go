@@ -58,3 +58,18 @@ func TestInvalidateNameRemovesOnlyThatName(t *testing.T) {
 		t.Errorf("empty name removed %v", got)
 	}
 }
+
+func TestInvalidateNameRoot(t *testing.T) {
+	c := New(DefaultConfig())
+	ns, soa := MakeKey(".", 2, false), MakeKey(".", 6, true)
+	child := MakeKey("example.", 2, false)
+	for _, key := range []string{ns, soa, child, "opaque"} {
+		c.SetNegative(key, 0)
+	}
+	if got := c.InvalidateName("."); len(got) != 2 {
+		t.Fatalf("root flush removed %v, want both root keys", got)
+	}
+	if c.Get(ns) != nil || c.Get(soa) != nil || c.Get(child) == nil || c.Get("opaque") == nil {
+		t.Fatal("root flush must remove only the root entries")
+	}
+}

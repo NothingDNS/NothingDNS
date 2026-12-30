@@ -7,8 +7,10 @@ package protocol
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // SvcParam key constants per RFC 9460 Section 14.3.2.
@@ -595,7 +597,11 @@ func formatSvcParam(p SvcParam) string {
 	case SvcParamKeyECH:
 		return "ech=" + formatECHValue(p.Value)
 	case SvcParamKeyDOHPath:
-		return "dohpath=" + string(p.Value)
+		path := string(p.Value)
+		if strings.ContainsAny(path, "\"'\x60\\;()") || strings.IndexFunc(path, unicode.IsSpace) >= 0 || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			path = strconv.Quote(path)
+		}
+		return "dohpath=" + path
 	case SvcParamKeyMandatory:
 		return "mandatory=" + formatMandatoryValue(p.Value)
 	default:
@@ -647,7 +653,7 @@ func formatIPv4HintValue(value []byte) string {
 func formatIPv6HintValue(value []byte) string {
 	var addrs []string
 	for i := 0; i+16 <= len(value); i += 16 {
-		addrs = append(addrs, net.IP(value[i:i+16]).String())
+		addrs = append(addrs, netip.AddrFrom16([16]byte(value[i:i+16])).String())
 	}
 	return strings.Join(addrs, ",")
 }

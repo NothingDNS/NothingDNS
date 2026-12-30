@@ -745,6 +745,19 @@ func (m *Message) Copy() *Message {
 		}
 	}
 
+	// A copy omits nil entries. Keep the corresponding counts in sync.
+	if len(msg.Questions) != len(m.Questions) {
+		msg.Header.QDCount = uint16(len(msg.Questions))
+	}
+	if len(msg.Answers) != len(m.Answers) {
+		msg.Header.ANCount = uint16(len(msg.Answers))
+	}
+	if len(msg.Authorities) != len(m.Authorities) {
+		msg.Header.NSCount = uint16(len(msg.Authorities))
+	}
+	if len(msg.Additionals) != len(m.Additionals) {
+		msg.Header.ARCount = uint16(len(msg.Additionals))
+	}
 	return msg
 }
 
@@ -757,6 +770,7 @@ func (m *Message) Clear() {
 	m.Answers = m.Answers[:0]
 	m.Authorities = m.Authorities[:0]
 	m.Additionals = m.Additionals[:0]
+	m.RawBody = nil
 	m.Header.ClearCounts()
 }
 

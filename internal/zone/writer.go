@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nothingdns/nothingdns/internal/protocol"
 )
 
 // WriteZone serializes a Zone to BIND format string.
@@ -31,6 +33,7 @@ func WriteZone(z *Zone) (string, error) {
 
 	// SOA record
 	if z.SOA != nil {
+		class := "IN"
 		ttl := z.SOA.TTL
 		if ttl == 0 {
 			ttl = z.DefaultTTL
@@ -40,10 +43,13 @@ func WriteZone(z *Zone) (string, error) {
 		for _, rec := range z.Records[z.Origin] {
 			if strings.EqualFold(rec.Type, "SOA") {
 				ttl = rec.TTL
+				if isClass(rec.Class) {
+					class = rec.Class
+				}
 				break
 			}
 		}
-		b.WriteString(fmt.Sprintf("@\t%d\tIN\tSOA\t%s %s (\n", ttl, z.SOA.MName, z.SOA.RName))
+		b.WriteString(fmt.Sprintf("@\t%d\t%s\tSOA\t%s %s (\n", ttl, class, z.SOA.MName, z.SOA.RName))
 		b.WriteString(fmt.Sprintf("\t\t%d\t; serial\n", z.SOA.Serial))
 		b.WriteString(fmt.Sprintf("\t\t%d\t; refresh\n", z.SOA.Refresh))
 		b.WriteString(fmt.Sprintf("\t\t%d\t; retry\n", z.SOA.Retry))
@@ -65,11 +71,18 @@ func WriteZone(z *Zone) (string, error) {
 		// so a stored 0 is an explicit "do not cache" (RFC 2181 §8) — see
 		// parseRecordOwned. Substituting DefaultTTL here silently changed
 		// every exported, persisted and cluster-snapshotted zone.
-		b.WriteString(fmt.Sprintf("@\t%d\tIN\tNS\t%s\n", r.TTL, stripZoneControlChars(r.RData)))
+		class := r.Class
+		if !isClass(class) {
+			class = "IN"
+		}
+		b.WriteString(fmt.Sprintf("@\t%d\t%s\tNS\t%s\n", r.TTL, class, stripZoneControlChars(r.RData)))
 		apexNS++
 	}
 	if apexNS == 0 {
 		for _, ns := range z.NS {
+			if ns.Name != "" && !strings.EqualFold(canonicalize(ns.Name), canonicalize(z.Origin)) {
+				continue
+			}
 			ttl := ns.TTL
 			if ttl == 0 {
 				ttl = z.DefaultTTL
@@ -146,6 +159,9 @@ func formatRDataForZone(r Record) string {
 		// Records added through the API are already in presentation form
 		// ("v=spf1 mx -all"); quoting them again wrote literal quotes into
 		// the value. The zone-file parser stores raw text, which is quoted.
+		if strings.HasPrefix(strings.TrimSpace(data), "\\#") && protocol.ParseRDataText(r.Type, data) != nil {
+			return data
+		}
 		if isQuotedCharacterStrings(data) {
 			return data
 		}

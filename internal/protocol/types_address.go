@@ -7,6 +7,7 @@ package protocol
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 )
 
@@ -135,7 +136,7 @@ func (r *RDataAAAA) String() string {
 	if r == nil {
 		return ""
 	}
-	return net.IP(r.Address[:]).String()
+	return netip.AddrFrom16(r.Address).String()
 }
 
 // Len returns 16.
@@ -362,6 +363,9 @@ func (r *RDataAPL) Pack(buf []byte, offset int) (int, error) {
 	}
 	startOffset := offset
 	for _, item := range r.Items {
+		if maxLen := aplFamilyAddressLen(item.AddressFamily); maxLen > 0 && (len(item.Address) > maxLen || int(item.Prefix) > maxLen*8) {
+			return 0, fmt.Errorf("invalid APL item for family %d: afdlength %d, prefix %d", item.AddressFamily, len(item.Address), item.Prefix)
+		}
 		if len(item.Address) > 127 {
 			return 0, fmt.Errorf("APL address length %d exceeds 127", len(item.Address))
 		}
@@ -431,6 +435,9 @@ func (r *RDataAPL) String() string {
 	if r == nil {
 		return ""
 	}
+	if len(r.Items) == 0 {
+		return "\\# 0"
+	}
 	parts := make([]string, 0, len(r.Items))
 	for _, item := range r.Items {
 		prefix := ""
@@ -464,7 +471,7 @@ func aplAddressString(item APLItem) string {
 	case 2:
 		var addr [16]byte
 		copy(addr[:], item.Address)
-		return net.IP(addr[:]).String()
+		return netip.AddrFrom16(addr).String()
 	default:
 		return fmt.Sprintf("%x", item.Address)
 	}

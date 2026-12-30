@@ -655,6 +655,17 @@ func (c *Cache) boundedTTL(ttl uint32) time.Duration {
 	return duration
 }
 
+// lockForInsert returns with insertMu held on success. UpdateConfig may have
+// disabled and flushed the cache while the caller prepared its entry.
+func (c *Cache) lockForInsert() bool {
+	c.insertMu.Lock()
+	if c.config().Disabled {
+		c.insertMu.Unlock()
+		return false
+	}
+	return true
+}
+
 // Set adds or updates an entry in the cache. The message is deep-copied
 // before the shard lock is taken, so callers may keep using (and mutating)
 // their copy after Set returns.
@@ -664,7 +675,10 @@ func (c *Cache) Set(key string, msg *protocol.Message, ttl uint32) {
 	}
 	msg = msg.Copy() // copy outside the shard lock
 
-	c.insertMu.Lock()
+	if !c.lockForInsert() {
+		msg.Release()
+		return
+	}
 	defer c.insertMu.Unlock()
 	s := c.shardOf(key)
 	s.mu.Lock()
@@ -687,7 +701,10 @@ func (c *Cache) SetAuthoritative(key string, msg *protocol.Message, ttl uint32) 
 	}
 	msg = msg.Copy()
 
-	c.insertMu.Lock()
+	if !c.lockForInsert() {
+		msg.Release()
+		return
+	}
 	defer c.insertMu.Unlock()
 	s := c.shardOf(key)
 	s.mu.Lock()
@@ -820,7 +837,10 @@ func (c *Cache) setNegativeEntry(key, name string, rcode uint8, msg *protocol.Me
 	}
 
 	s := c.shardOf(key)
-	c.insertMu.Lock()
+	if !c.lockForInsert() {
+		msg.Release()
+		return
+	}
 	defer c.insertMu.Unlock()
 	s.mu.Lock()
 	s.addEntry(key, entry)
@@ -1080,6 +1100,10 @@ func (c *Cache) InvalidatePattern(pattern string) []string {
 // InvalidatePattern it leaves the name's subdomains alone. Case and a trailing
 // dot are ignored. It returns the removed keys.
 func (c *Cache) InvalidateName(name string) []string {
+	// The root's only dot distinguishes it from an unknown or empty name.
+	if strings.TrimSpace(name) == "." {
+		return c.invalidateMatching(func(domain string) bool { return domain == "." })
+	}
 	name = normalizeInvalidatePattern(name)
 	if name == "" {
 		return nil
@@ -1310,7 +1334,10 @@ func (c *Cache) onPrefetchComplete(key string, expected *Entry, msg *protocol.Me
 	}
 	msg = msg.Copy() // setInternal takes ownership; copy outside the shard lock
 
-	c.insertMu.Lock()
+	if !c.lockForInsert() {
+		msg.Release()
+		return false
+	}
 	defer c.insertMu.Unlock()
 	s := c.shardOf(key)
 	s.mu.Lock()
@@ -1479,7 +1506,10 @@ func (c *Cache) Load(entries []CacheEntryJSON) (restored int) {
 
 		// Use setInternal to add without triggering callbacks
 		s := c.shardOf(e.Key)
-		c.insertMu.Lock()
+		if !c.lockForInsert() {
+			msg.Release()
+			return restored
+		}
 		s.mu.Lock()
 		c.setInternal(s, e.Key, msg, remainingTTL, false)
 		// Restoring must not restart the MinTTL window or extend the saved

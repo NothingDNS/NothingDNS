@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -146,7 +147,8 @@ func OpenWAL(dir string, opts WALOptions) (*WAL, error) {
 		// valid offset. Without this step, recovery would `break` cleanly
 		// at the torn bytes but new entries written *past* the garbage
 		// would be hidden behind it on the next replay.
-		validEnd, err := findValidEnd(active.Path)
+		var lastMarker byte
+		validEnd, err := findValidEnd(active.Path, &lastMarker)
 		if err != nil {
 			return nil, fmt.Errorf("scan active segment %s: %w", active.Path, err)
 		}
@@ -157,12 +159,28 @@ func OpenWAL(dir string, opts WALOptions) (*WAL, error) {
 			active.size = validEnd
 		}
 
+		// A batch can span segments. If the active segment has no batch
+		// marker, the most recent marker in a sealed segment decides.
+		for i := len(wal.segments) - 2; lastMarker == 0 && i >= 0; i-- {
+			if _, err := findValidEnd(wal.segments[i].Path, &lastMarker); err != nil {
+				return nil, fmt.Errorf("scan batch markers: %w", err)
+			}
+		}
+
 		file, err := os.OpenFile(active.Path, os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
 			return nil, fmt.Errorf("open active segment file: %w", err)
 		}
 		active.file = file
 		wal.active = active
+		// Otherwise replay would treat subsequent standalone writes as
+		// part of the unfinished batch and discard them too.
+		if lastMarker == EntryTypeBegin {
+			if _, err := wal.appendLocked(EntryTypeAbort, nil); err != nil {
+				wal.active.file.Close()
+				return nil, fmt.Errorf("abort incomplete WAL batch: %w", err)
+			}
+		}
 	}
 
 	// Start sync goroutine
@@ -179,7 +197,7 @@ func OpenWAL(dir string, opts WALOptions) (*WAL, error) {
 // OpenWAL then truncates to. CRC validation here is essential: otherwise a
 // later Append lands after a full-length corrupt entry and ReadAll stops at
 // that entry forever, hiding the newly synced data.
-func findValidEnd(path string) (int64, error) {
+func findValidEnd(path string, lastMarker *byte) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -192,14 +210,19 @@ func findValidEnd(path string) (int64, error) {
 	}
 	total := stat.Size()
 
+	// Reuse bounded buffers across frames. A log without batch markers
+	// can require scanning every sealed segment at startup.
+	const chunkSize = 32 << 10
+	r := bufio.NewReaderSize(f, int(min(total, chunkSize)))
+	body := make([]byte, min(total, chunkSize))
 	var pos int64
 	hdr := make([]byte, WALHeaderSize)
 	for {
-		// Try to read a full header at `pos`.
-		n, err := f.ReadAt(hdr, pos)
-		if err != nil || n < WALHeaderSize {
-			// Partial / no header at this offset — `pos` is the safe end.
-			return pos, nil
+		if _, err := io.ReadFull(r, hdr); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return pos, nil
+			}
+			return 0, fmt.Errorf("read WAL header at %d: %w", pos, err)
 		}
 		length := binary.BigEndian.Uint32(hdr[5:9])
 		// Bound the declared body length the same way decodeEntry does so
@@ -214,13 +237,21 @@ func findValidEnd(path string) (int64, error) {
 			return pos, nil
 		}
 
-		checksum := crc32.NewIEEE()
-		_, _ = checksum.Write(hdr[4:])
-		if _, err := io.CopyN(checksum, io.NewSectionReader(f, pos+WALHeaderSize, int64(length)), int64(length)); err != nil {
-			return 0, fmt.Errorf("checksum WAL body at %d: %w", pos, err)
+		checksum := crc32.ChecksumIEEE(hdr[4:])
+		for remaining := int(length); remaining > 0; {
+			chunk := body[:min(remaining, len(body))]
+			if _, err := io.ReadFull(r, chunk); err != nil {
+				return 0, fmt.Errorf("checksum WAL body at %d: %w", pos, err)
+			}
+			checksum = crc32.Update(checksum, crc32.IEEETable, chunk)
+			remaining -= len(chunk)
 		}
-		if checksum.Sum32() != binary.BigEndian.Uint32(hdr[:4]) {
+		if checksum != binary.BigEndian.Uint32(hdr[:4]) {
 			return pos, nil
+		}
+		switch hdr[4] {
+		case EntryTypeBegin, EntryTypeCommit, EntryTypeAbort:
+			*lastMarker = hdr[4]
 		}
 		pos = entryEnd
 	}
@@ -457,6 +488,9 @@ func (wal *WAL) AppendBatch(entries []WALEntry) error {
 
 	// Write begin marker
 	beginData := make([]byte, 8)
+	if int64(WALHeaderSize+len(beginData)) > wal.opts.MaxSegmentSize {
+		return ErrEntryTooLarge
+	}
 	binary.BigEndian.PutUint64(beginData, uint64(len(entries)))
 	if _, err := wal.appendLocked(EntryTypeBegin, beginData); err != nil {
 		return err
@@ -573,16 +607,16 @@ func (wal *WAL) encodeEntry(entry *WALEntry) ([]byte, error) {
 }
 
 // decodeEntry decodes a WAL entry from bytes
-func (wal *WAL) decodeEntry(buf []byte) (*WALEntry, error) {
+func (wal *WAL) decodeEntry(buf []byte) (WALEntry, error) {
 	if len(buf) < WALHeaderSize {
-		return nil, ErrCorruptEntry
+		return WALEntry{}, ErrCorruptEntry
 	}
 
 	// Read and verify CRC
 	storedCRC := binary.BigEndian.Uint32(buf[0:4])
 	computedCRC := crc32.ChecksumIEEE(buf[4:])
 	if storedCRC != computedCRC {
-		return nil, ErrInvalidChecksum
+		return WALEntry{}, ErrInvalidChecksum
 	}
 
 	// Read type
@@ -594,17 +628,17 @@ func (wal *WAL) decodeEntry(buf []byte) (*WALEntry, error) {
 	// hostile length prefix otherwise makes us `make([]byte, 4 GiB)` during
 	// recovery (VULN-020).
 	if int64(length) > MaxSegmentSize {
-		return nil, ErrCorruptEntry
+		return WALEntry{}, ErrCorruptEntry
 	}
 	if len(buf) < WALHeaderSize+int(length) {
-		return nil, ErrCorruptEntry
+		return WALEntry{}, ErrCorruptEntry
 	}
 
 	// Read data
 	data := make([]byte, length)
 	copy(data, buf[WALHeaderSize:WALHeaderSize+length])
 
-	return &WALEntry{
+	return WALEntry{
 		Type: entryType,
 		Data: data,
 		CRC:  storedCRC,
@@ -645,13 +679,14 @@ func (wal *WAL) readSegment(segment *WALSegment, batch *walReadBatch) ([]WALEntr
 	defer file.Close()
 
 	var entries []WALEntry
+	r := bufio.NewReaderSize(file, 32<<10)
 	buf := make([]byte, 4096)
 	pos := int64(0)
 
 	for {
 		// Read header
-		header := make([]byte, WALHeaderSize)
-		_, err := io.ReadFull(io.NewSectionReader(file, pos, WALHeaderSize), header)
+		header := buf[:WALHeaderSize]
+		_, err := io.ReadFull(r, header)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -676,15 +711,16 @@ func (wal *WAL) readSegment(segment *WALSegment, batch *walReadBatch) ([]WALEntr
 			break
 		}
 
-		// Read full entry
+		// Keep the header for CRC validation and read only the body.
 		entrySize := WALHeaderSize + int(length)
 		if cap(buf) < entrySize {
 			buf = make([]byte, entrySize)
+			copy(buf, header)
 		} else {
 			buf = buf[:entrySize]
 		}
 
-		_, err = io.ReadFull(io.NewSectionReader(file, pos, int64(entrySize)), buf)
+		_, err = io.ReadFull(r, buf[WALHeaderSize:])
 		// Partial trailing entry (some header, not enough body) — same
 		// torn-write story; stop and discard any uncommitted batch.
 		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
@@ -722,9 +758,9 @@ func (wal *WAL) readSegment(segment *WALSegment, batch *walReadBatch) ([]WALEntr
 			// An entry inside a batch is held until the batch commits; one
 			// outside any batch is standalone and is kept immediately.
 			if batch.inBatch {
-				batch.pending = append(batch.pending, *entry)
+				batch.pending = append(batch.pending, entry)
 			} else {
-				entries = append(entries, *entry)
+				entries = append(entries, entry)
 			}
 		}
 
@@ -803,6 +839,10 @@ func (wal *WAL) Truncate(segmentID uint64) error {
 	wal.mu.Lock()
 	defer wal.mu.Unlock()
 
+	if wal.closed {
+		return ErrWALClosed
+	}
+
 	var keep []*WALSegment
 	var removed []*WALSegment
 
@@ -828,15 +868,20 @@ func (wal *WAL) Truncate(segmentID uint64) error {
 	}
 
 	// Close and delete old segments
-	for _, seg := range removed {
+	var truncateErr error
+	for i, seg := range removed {
 		if seg.file != nil {
 			if err := seg.file.Close(); err != nil {
-				return fmt.Errorf("close segment %d: %w", seg.ID, err)
+				truncateErr = fmt.Errorf("close segment %d: %w", seg.ID, err)
+				keep = append(keep, removed[i:]...)
+				break
 			}
 			seg.file = nil
 		}
 		if err := os.Remove(seg.Path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove segment %d: %w", seg.ID, err)
+			truncateErr = fmt.Errorf("remove segment %d: %w", seg.ID, err)
+			keep = append(keep, removed[i:]...)
+			break
 		}
 	}
 
@@ -852,7 +897,7 @@ func (wal *WAL) Truncate(segmentID uint64) error {
 	})
 
 	wal.segments = keep
-	return nil
+	return truncateErr
 }
 
 // Compact creates a checkpoint and truncates old segments
@@ -860,8 +905,15 @@ func (wal *WAL) Compact(checkpointData []byte) error {
 	wal.mu.Lock()
 	defer wal.mu.Unlock()
 
+	if wal.closed {
+		return ErrWALClosed
+	}
 	if err := wal.checkSyncErrLocked(); err != nil {
 		return err
+	}
+
+	if size := int64(WALHeaderSize + len(checkpointData)); size > wal.opts.MaxSegmentSize {
+		return fmt.Errorf("%w: checkpoint %d bytes > segment max %d", ErrEntryTooLarge, size, wal.opts.MaxSegmentSize)
 	}
 
 	// Write checkpoint
@@ -943,7 +995,8 @@ type WALStats struct {
 // WALReader provides sequential reading of WAL entries
 type WALReader struct {
 	wal     *WAL
-	segment int
+	segment uint64 // ID of the last segment opened
+	started bool
 	file    *os.File
 	pos     int64
 	buf     *bytes.Buffer
@@ -959,6 +1012,31 @@ func (wal *WAL) NewReader() *WALReader {
 		wal: wal,
 		buf: bytes.NewBuffer(nil),
 	}
+}
+
+// Truncate shifts slice indices. Select the next surviving ID and open it
+// under the same lock so it cannot be removed between lookup and open.
+func (r *WALReader) openNextSegment() error {
+	r.wal.mu.Lock()
+	defer r.wal.mu.Unlock()
+
+	segments := r.wal.segments
+	i := sort.Search(len(segments), func(i int) bool {
+		return !r.started || segments[i].ID > r.segment
+	})
+	if i == len(segments) {
+		return io.EOF
+	}
+	seg := segments[i]
+	f, err := os.Open(seg.Path)
+	if err != nil {
+		return fmt.Errorf("open segment: %w", err)
+	}
+	r.file = f
+	r.pos = 0
+	r.segment = seg.ID
+	r.started = true
+	return nil
 }
 
 // Next reads the next entry from the WAL
@@ -990,33 +1068,22 @@ func (r *WALReader) Next() (*WALEntry, error) {
 			}
 			entrySize := WALHeaderSize + int(length)
 			if r.buf.Len() >= entrySize {
-				entryBuf := make([]byte, entrySize)
-				copy(entryBuf, r.buf.Bytes()[:entrySize])
-				entry, err := r.wal.decodeEntry(entryBuf)
+				// decodeEntry copies the payload before we advance the buffer.
+				entry, err := r.wal.decodeEntry(r.buf.Bytes()[:entrySize])
 				if err != nil {
 					return nil, err
 				}
 				// Advance past the complete entry we just decoded.
 				r.buf.Next(entrySize)
-				return entry, nil
+				return &entry, nil
 			}
 		}
 
 		// Need to read more data
 		if r.file == nil {
-			// Open next segment
-			if r.segment >= len(r.wal.segments) {
-				return nil, io.EOF
+			if err := r.openNextSegment(); err != nil {
+				return nil, err
 			}
-
-			seg := r.wal.segments[r.segment]
-			f, err := os.Open(seg.Path)
-			if err != nil {
-				return nil, fmt.Errorf("open segment: %w", err)
-			}
-			r.file = f
-			r.pos = 0
-			r.segment++
 		}
 
 		// Read from file

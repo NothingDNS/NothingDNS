@@ -208,6 +208,9 @@ func (r *RDataTXT) String() string {
 	if r == nil {
 		return ""
 	}
+	if len(r.Strings) == 0 {
+		return "\\# 0"
+	}
 	var parts []string
 	for _, s := range r.Strings {
 		// Quote strings that contain spaces or special chars. With several
@@ -217,7 +220,7 @@ func (r *RDataTXT) String() string {
 		//
 		// A control octet (NUL especially) is quoted too, so it leaves as \DDD:
 		// stored raw, the zone writer's control-character guard dropped it.
-		if len(r.Strings) > 1 || strings.ContainsAny(s, " \t\n\r\"") || hasControlOctet(s) {
+		if len(r.Strings) > 1 || strings.HasPrefix(s, "\\#") || strings.TrimSpace(s) != s || strings.ContainsAny(s, " \t\n\r\"") || hasControlOctet(s) {
 			s = presentationQuote(s)
 		}
 		parts = append(parts, s)

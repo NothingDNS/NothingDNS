@@ -394,7 +394,7 @@ func EscapeLabel(label string) string {
 			result.WriteString("\\\\")
 		case c == '"':
 			result.WriteString("\\\"")
-		case c < 0x20 || c >= 0x7F:
+		case c <= 0x20 || c >= 0x7F || c == ';' || c == '(' || c == ')':
 			result.WriteString(fmt.Sprintf("\\%03d", c))
 		default:
 			result.WriteByte(c)

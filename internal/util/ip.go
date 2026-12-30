@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"net/netip"
 )
 
 // IsIPv4 returns true if the IP address is an IPv4 address.
@@ -125,7 +126,8 @@ func (c *CIDR) Contains(ip net.IP) bool {
 	if c == nil || c.IP == nil || c.Mask == nil || ip == nil {
 		return false
 	}
-	return ip.Mask(c.Mask).Equal(c.IP.Mask(c.Mask))
+	network := net.IPNet{IP: c.IP.Mask(c.Mask), Mask: c.Mask}
+	return network.Contains(ip)
 }
 
 // String returns the CIDR in string format.
@@ -133,7 +135,10 @@ func (c *CIDR) String() string {
 	if c == nil || c.IP == nil || c.Mask == nil {
 		return ""
 	}
-	ones, _ := c.Mask.Size()
+	ones, bits := c.Mask.Size()
+	if bits == 128 && len(c.IP) == net.IPv6len {
+		return fmt.Sprintf("%s/%d", netip.AddrFrom16([16]byte(c.IP)), ones)
+	}
 	return fmt.Sprintf("%s/%d", c.IP.String(), ones)
 }
 
