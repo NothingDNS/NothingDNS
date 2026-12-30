@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { z, type ZodType } from "zod";
 
-import { parseWithSchema } from "@/lib/api";
+import { decodeResponse } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 
 const MessageResponseSchema = z.object({
@@ -12,23 +12,6 @@ const MessageResponseSchema = z.object({
 // Never read from document.cookie — the backend cookie is HttpOnly.
 function getToken(): string | null {
 	return useAuthStore.getState().token;
-}
-
-// API fetch wrapper with auth.
-function _errorMessageFromPayload(payload: unknown, fallback: string): string {
-	if (!payload || typeof payload !== "object") return fallback;
-
-	const error = (payload as { error?: unknown }).error;
-	if (typeof error === "string" && error.trim()) return error;
-	if (error && typeof error === "object") {
-		const message = (error as { message?: unknown }).message;
-		if (typeof message === "string" && message.trim()) return message;
-		const code = (error as { code?: unknown }).code;
-		if (typeof code === "string" && code.trim()) return code;
-	}
-
-	const message = (payload as { message?: unknown }).message;
-	return typeof message === "string" && message.trim() ? message : fallback;
 }
 
 async function fetchApi<T>(
@@ -44,50 +27,12 @@ async function fetchApi<T>(
 
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 10_000);
-	let resp: Response;
 	try {
-		resp = await fetch(path, { ...options, headers, signal: controller.signal });
+		const resp = await fetch(path, { ...options, headers, signal: controller.signal });
+		return await decodeResponse(resp, schema);
 	} finally {
 		clearTimeout(timeout);
 	}
-
-	// Global 401 handling — see api.ts. Expired token bounces to login.
-	if (resp.status === 401) {
-		useAuthStore.getState().clearAuth();
-		throw new Error("Session expired. Please sign in again.");
-	}
-
-	if (!resp.ok) {
-		const contentType = resp.headers.get("content-type");
-		if (contentType?.includes("application/json")) {
-			try {
-				const data = await resp.json();
-				throw new Error(
-					_errorMessageFromPayload(
-						data,
-						`HTTP ${resp.status}: ${resp.statusText}`,
-					),
-				);
-			} catch (e) {
-				if (e instanceof SyntaxError) {
-					throw new Error(`HTTP ${resp.status}: ${resp.statusText}`, {
-						cause: e,
-					});
-				}
-				throw e;
-			}
-		}
-		throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
-	}
-
-	const contentType = resp.headers.get("content-type");
-	if (contentType?.includes("application/json")) {
-		const data: unknown = await resp.json();
-		if (schema) return parseWithSchema(schema, data);
-		return data as T;
-	}
-	if (schema) return parseWithSchema(schema, {});
-	return {} as T;
 }
 
 // NOTE: read-only data hooks (zones, users, query-log, etc.) were removed —

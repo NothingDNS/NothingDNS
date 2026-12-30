@@ -48,7 +48,7 @@ export function isIPOrCIDR(value: string): boolean {
 /** Reports whether a network admits every IPv4 or IPv6 client. */
 export function isEverywhere(value: string): boolean {
 	const v = value.trim();
-	return v === '0.0.0.0/0' || v === '::/0';
+	return isIPOrCIDR(v) && /\/0+$/.test(v);
 }
 
 /** Reports whether value is a single IPv4 or IPv6 address (no prefix). */

@@ -305,3 +305,37 @@ describe('downloadAuthenticated', () => {
     expect(headers.Authorization).toBeUndefined();
   });
 });
+
+describe('request and response boundaries', () => {
+  it('preserves false JSON and accepts a mixed-case media type', async () => {
+    mockFetch.mockResolvedValue(new Response('{"ok":true}', {
+      headers: { 'Content-Type': 'Application/JSON; charset=utf-8' },
+    }));
+    expect(await api('POST', '/example', false)).toEqual({ ok: true });
+    expect(mockFetch.mock.calls[0][1].body).toBe('false');
+  });
+
+  it('skips JSON decoding on 204 and still checks the schema', async () => {
+    mockFetch.mockResolvedValue(new Response(null, {
+      status: 204, headers: { 'Content-Type': 'application/json' },
+    }));
+    await expect(api('PUT', '/example')).resolves.toEqual({});
+    await expect(api('PUT', '/example', {}, z.object({ id: z.number() }))).rejects.toThrow('schema validation');
+  });
+
+  it('keeps the timeout until the body finishes', async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetch.mockImplementation(async (_, { signal }) => ({
+        ok: true, status: 200, headers: new Headers({ 'Content-Type': 'application/json' }),
+        json: async () => {
+          vi.advanceTimersByTime(10_000);
+          return { aborted: signal.aborted };
+        },
+      }));
+      expect(await api('GET', '/example')).toEqual({ aborted: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

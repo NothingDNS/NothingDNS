@@ -44,3 +44,9 @@ describe('isDomainName', () => {
     expect(isDomainName(v)).toBe(false);
   });
 });
+
+it('recognizes all-address networks even with host bits set', () => {
+  expect(isEverywhere('192.0.2.1/0')).toBe(true);
+  expect(isEverywhere('2001:db8::1/0')).toBe(true);
+  expect(isEverywhere('invalid/0')).toBe(false);
+});

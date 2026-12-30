@@ -87,22 +87,24 @@ export async function api<T = unknown>(
 	const token = getToken();
 	if (token) headers.Authorization = `Bearer ${token}`;
 	const opts: RequestInit = { method, headers };
-	if (body) opts.body = JSON.stringify(body);
+	if (body !== undefined) opts.body = JSON.stringify(body);
 	// Mirror fetchApi's 10s timeout: a stalled upstream must not leave the
 	// request pending forever (with the dashboard's 10s polling pattern, each
 	// tick would otherwise pile up another permanently in-flight connection).
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 10_000);
-	let resp: Response;
 	try {
-		resp = await fetch(`${API_BASE}${path}`, {
+		const resp = await fetch(`${API_BASE}${path}`, {
 			...opts,
 			signal: controller.signal,
 		});
+		return await decodeResponse(resp, schema);
 	} finally {
 		clearTimeout(timeout);
 	}
+}
 
+export async function decodeResponse<T>(resp: Response, schema?: ZodType<T>): Promise<T> {
 	// Global 401 handling: a token that expired mid-session must bounce the
 	// user back to login, not surface "HTTP 401" on every page. Clearing auth
 	// flips isAuthenticated → AppContent reactively renders <LoginPage/>.
@@ -112,10 +114,10 @@ export async function api<T = unknown>(
 	}
 
 	// Handle non-JSON responses gracefully
-	const contentType = resp.headers.get("content-type");
+	const isJson = resp.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() === "application/json";
 	if (!resp.ok) {
 		// Try to parse error from JSON response
-		if (contentType?.includes("application/json")) {
+		if (isJson) {
 			try {
 				const data = await resp.json();
 				throw new Error(
@@ -138,7 +140,7 @@ export async function api<T = unknown>(
 	}
 
 	// Only parse JSON on success
-	if (contentType?.includes("application/json")) {
+	if (isJson && resp.status !== 204 && resp.status !== 205) {
 		const data: unknown = await resp.json();
 		if (schema) return parseWithSchema(schema, data);
 		return data as T;
