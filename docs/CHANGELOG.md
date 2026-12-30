@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.6] — 2026-12-30
+
+Fixes for zone files, the configuration parser, `dnsctl`, the dashboard and the SDKs. Version 1.6.5 was not published on its own: this release contains all of its changes as well.
+
+### Fixed
+
+- **Text records with escapes but without quotes were served wrong**: `TXT v=DKIM1\; p=…` had the backslash in the answer, `a\ b` was split into two strings, and `\065` was served as those four characters. They are now read as in RFC 1035 §5.1. **Check such records after the upgrade if you had worked around this.** Records in quotes were not affected.
+- **Valid zone files were refused**: `$INCLUDE "file"` with quotes, `$GENERATE` with the nibble formats `n` and `N` (for IPv6 reverse zones), and SVCB/HTTPS records whose `mandatory` keys are not in ascending order. `\$` in `$GENERATE` now gives a literal `$`.
+- **A CAA value without quotes lost repeated spaces.**
+- **Valid YAML was refused in the configuration file**: lists and mappings in brackets that span several lines, plain values that begin with a number (`123 Main`), a list inside a list, an indented document, and the country code `NO` as a key of the GeoDNS settings.
+- **A query for a name with a non-ASCII character could be answered from the wrong zone**, for example with the Kelvin sign instead of the letter `k`. Flushing a name from the cache had the same fault.
+- **`dnsctl dig` showed the wrong status for extended response codes** (BADVERS, BADCOOKIE), printed the EDNS record as an ordinary one, and always showed the class `IN`.
+- **`dnsctl dnssec keys` showed no key tag and no KSK/ZSK flags.** Large counters are no longer printed as `1e+06`.
+- **`dnsctl cache flush ""` emptied the whole cache**, for example in a script with an unset variable. It is an error now, and so are extra arguments to `dnsctl record remove`, which were ignored.
+- **Cluster: a Raft command above 64 MiB was written to the log, and the node then refused to start.** It is rejected now.
+- **Dashboard**: the 10-second limit of a request did not cover the reading of the response, and the warning about a network open to everyone was missing for `192.0.2.1/0` and similar spellings.
+- **Go SDK: `Zones.PTRBulk` without `Preview` wrote the records**, although its documentation and the other SDKs preview by default. **Set `Preview` to `false` to write them.**
+- **C#, Go, Python and TypeScript SDKs**: the timeout covers the whole response, errors keep the HTTP status if the response is cut off, unexpected responses give an SDK error, and base URLs, queries and headers are handled more strictly.
+
 ## [1.6.5] — 2026-12-30
 
 Secondaries now load zones from BIND with its default settings, and many zones at once. Encrypted DNS connections (DoT, DoQ, DoWS) no longer wait for one slow query, and a shutdown no longer waits for other servers. Upgrading is recommended for everyone, above all for secondaries.
