@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.7] — 2026-12-31
+
+Fixes for editing zones and records and for the Go, Python and TypeScript SDKs, and a security update of the libraries used for tracing. Servers with `tracing.enabled: true` should be upgraded.
+
 ### Fixed
 
 - **Changing a record to the value of another one in the same set stored that record twice.** The change is refused now, as it already was for a changed name.
