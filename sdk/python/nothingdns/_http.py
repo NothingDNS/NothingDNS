@@ -8,8 +8,9 @@ describe *what* to call; the transport decides *how* the request is made.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable, Dict, Mapping, Optional, TypeVar, Union
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import requests
 
@@ -82,8 +83,8 @@ def api_error(response: "requests.Response") -> NothingDNSApiError:
         if not isinstance(reported, str) or not reported:
             reported = message_of(decoded)
         if isinstance(reported, str) and reported:
-            text = reported
-    else:
+            return NothingDNSApiError(response.status_code, reported, payload)
+    if response.content:
         body = (response.text or "").strip()
         if body:
             text = body[:500]
@@ -92,6 +93,13 @@ def api_error(response: "requests.Response") -> NothingDNSApiError:
 
 def _invalid_constant(value: str) -> None:
     raise ValueError(f"invalid JSON number: {value}")
+
+
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("JSON number out of range")
+    return result
 
 
 class Transport:
@@ -118,6 +126,25 @@ class Transport:
         headers: Optional[Mapping[str, str]] = None,
         session: Optional[requests.Session] = None,
     ) -> None:
+        try:
+            url = urlsplit(base_url)
+            _ = url.port
+        except ValueError as exc:
+            raise NothingDNSValidationError("Invalid base URL") from exc
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or "?" in base_url
+            or "#" in base_url
+        ):
+            raise NothingDNSValidationError(
+                "Expected an HTTP(S) base URL without query or fragment"
+            )
+        # requests also takes None (no limit) and a (connect, read) pair.
+        if isinstance(timeout, (int, float)) and (
+            isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0
+        ):
+            raise NothingDNSValidationError("Timeout must be finite and positive")
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = session or requests.Session()
@@ -157,7 +184,10 @@ class Transport:
     @staticmethod
     def escape(name: Union[str, int]) -> str:
         """Percent-encode one path segment (zone names, source ids, usernames)."""
-        return quote(str(name), safe="")
+        try:
+            return quote(str(name), safe="")
+        except UnicodeError as exc:
+            raise NothingDNSValidationError("Invalid Unicode path segment") from exc
 
     @staticmethod
     def query(params: Optional[Mapping[str, Any]] = None) -> str:
@@ -224,11 +254,14 @@ class Transport:
             raise api_error(response)
 
         if raw:
-            return response.text
+            try:
+                return response.content.decode(response.encoding or "utf-8")
+            except (UnicodeError, LookupError) as exc:
+                raise NothingDNSValidationError("Invalid text response encoding") from exc
         if not expect_json and not response.content:
             return None
         try:
-            return response.json(parse_constant=_invalid_constant)
+            return response.json(parse_constant=_invalid_constant, parse_float=_finite_float)
         except ValueError as exc:
             if expect_json:
                 raise NothingDNSValidationError(

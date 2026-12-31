@@ -2,6 +2,7 @@ package nothingdns
 
 import (
 	"context"
+	"encoding/json"
 )
 
 // BlocklistsService handles blocklist sources and global filtering (the
@@ -61,11 +62,11 @@ func (s *BlocklistsService) Add(ctx context.Context, opts *AddBlocklistOptions) 
 // It returns one entry per source with its type, enabled flag and the number
 // of domains it contributes.
 func (s *BlocklistsService) Sources(ctx context.Context) ([]BlocklistSource, error) {
-	var out []BlocklistSource
+	var out json.RawMessage
 	if err := s.t.doJSON(ctx, "GET", "/api/v1/blocklists/sources", nil, nil, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return decodeRows[BlocklistSource](out)
 }
 
 // Toggle flips blocklist filtering on/off globally. It requires the admin

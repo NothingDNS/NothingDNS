@@ -66,6 +66,13 @@ export function buildQuery(params?: Record<string, QueryValue>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || value === null) continue;
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      throw new NothingDNSValidationError('Expected a finite query number');
+    }
+    // URLSearchParams would silently replace an unmatched surrogate.
+    if (/[\uD800-\uDFFF]/u.test(key) || /[\uD800-\uDFFF]/u.test(String(value))) {
+      throw new NothingDNSValidationError('Invalid Unicode query parameter');
+    }
     search.append(key, String(value));
   }
   const rendered = search.toString();
@@ -83,6 +90,15 @@ export class Transport {
 
   constructor(options: TransportOptions = {}) {
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+    try {
+      // Preserve same-origin relative paths used by browser clients.
+      const base = new URL(this.baseUrl, 'http://localhost');
+      if (!['http:', 'https:'].includes(base.protocol) || /[?#]/.test(this.baseUrl)) {
+        throw new TypeError('Expected HTTP(S) without query or fragment');
+      }
+    } catch (cause) {
+      throw new NothingDNSValidationError('Invalid base URL', cause);
+    }
     this.token = options.token ?? null;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs < 0 || this.timeoutMs > 0x7fffffff) {
@@ -114,6 +130,11 @@ export class Transport {
       headers.Accept = 'application/json';
     }
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    try {
+      new Headers(headers);
+    } catch (cause) {
+      throw new NothingDNSValidationError('Invalid request headers', cause);
+    }
     return headers;
   }
 
@@ -154,6 +175,9 @@ export class Transport {
     if (options.body !== undefined) {
       try {
         body = JSON.stringify(options.body, (_, value: unknown) => {
+          if (typeof value === 'function' || typeof value === 'symbol') {
+            throw new TypeError('Value has no JSON representation');
+          }
           if (typeof value === 'number' && !Number.isFinite(value)) {
             throw new TypeError('JSON numbers must be finite');
           }
@@ -207,7 +231,12 @@ export class Transport {
 
       if (options.raw) return text as unknown as T;
       try {
-        return JSON.parse(text) as T;
+        return JSON.parse(text, (_, value: unknown) => {
+          if (typeof value === 'number' && !Number.isFinite(value)) {
+            throw new TypeError('JSON number out of range');
+          }
+          return value;
+        }) as T;
       } catch (cause) {
         if (options.expectJson === false) {
           // "Don't demand JSON": an unparseable acknowledgement body is

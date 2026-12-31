@@ -2,6 +2,7 @@ package nothingdns
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 )
 
@@ -220,12 +221,12 @@ func (s *ZonesService) Reload(ctx context.Context, zone string) (string, error) 
 // master address, serial, status and record count.
 func (s *ZonesService) Transfers(ctx context.Context) ([]SlaveZone, error) {
 	var out struct {
-		SlaveZones []SlaveZone `json:"slave_zones"`
+		SlaveZones json.RawMessage `json:"slave_zones"`
 	}
 	if err := s.t.doJSON(ctx, "GET", "/api/v1/zones/transfers", nil, nil, &out); err != nil {
 		return nil, err
 	}
-	return out.SlaveZones, nil
+	return decodeRows[SlaveZone](out.SlaveZones)
 }
 
 // ListRecords lists records in a zone. It requires the operator role or

@@ -71,3 +71,8 @@ def test_preserve_query(reply):
     """Additional parameters remain distinct from the original query."""
     Transport().get("/status?a=1", params={"b": 2})
     assert reply.request.url.endswith("/status?a=1&b=2")
+
+
+@pytest.mark.parametrize("timeout", [None, (3.0, 30.0), 5])
+def test_timeouts_that_requests_accepts_are_kept(timeout) -> None:
+    assert Transport("http://127.0.0.1:1", timeout=timeout).timeout == timeout

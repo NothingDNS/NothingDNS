@@ -2,6 +2,7 @@ package nothingdns
 
 import (
 	"context"
+	"encoding/json"
 )
 
 // DashboardService handles dashboard counters and live query events (the
@@ -27,19 +28,19 @@ func (s *DashboardService) Stats(ctx context.Context) (*DashboardStats, error) {
 // Event fields are camelCase (ClientIP, QueryType, …) — this endpoint differs
 // from the rest of the API, which is snake_case.
 func (s *DashboardService) Queries(ctx context.Context) ([]QueryEvent, error) {
-	var out []QueryEvent
+	var out json.RawMessage
 	if err := s.t.doJSON(ctx, "GET", "/api/dashboard/queries", nil, nil, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return decodeRows[QueryEvent](out)
 }
 
 // Zones returns the dashboard zone summary. It requires the operator role or
 // higher.
 func (s *DashboardService) Zones(ctx context.Context) ([]Zone, error) {
-	var out []Zone
+	var out json.RawMessage
 	if err := s.t.doJSON(ctx, "GET", "/api/dashboard/zones", nil, nil, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return decodeRows[Zone](out)
 }

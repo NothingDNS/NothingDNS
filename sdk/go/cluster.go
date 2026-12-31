@@ -2,6 +2,7 @@ package nothingdns
 
 import (
 	"context"
+	"encoding/json"
 )
 
 // ClusterService handles gossip membership and Raft consensus (the
@@ -29,12 +30,12 @@ func (s *ClusterService) Status(ctx context.Context) (*ClusterStatus, error) {
 // role or higher.
 func (s *ClusterService) Nodes(ctx context.Context) ([]ClusterNode, error) {
 	var out struct {
-		Nodes []ClusterNode `json:"nodes"`
+		Nodes json.RawMessage `json:"nodes"`
 	}
 	if err := s.t.doJSON(ctx, "GET", "/api/v1/cluster/nodes", nil, nil, &out); err != nil {
 		return nil, err
 	}
-	return out.Nodes, nil
+	return decodeRows[ClusterNode](out.Nodes)
 }
 
 // Join joins a cluster through a seed node. It requires the admin role.

@@ -75,7 +75,9 @@ function requireObject(value: unknown): Record<string, unknown> {
 }
 
 function decodeRows<T>(rows: unknown, decode: (row: unknown) => T): T[] {
-  return Array.isArray(rows) ? rows.map(row => decode(requireObject(row))) : [];
+  if (rows === null) return [];
+  if (!Array.isArray(rows)) throw new NothingDNSValidationError('Expected a list response');
+  return rows.map(row => decode(requireObject(row)));
 }
 
 /** Log levels accepted by {@link ConfigResource.setLogging}. */

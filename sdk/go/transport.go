@@ -131,6 +131,10 @@ func buildQuery(params map[string]any) string {
 // parameters (nil values are skipped). It returns an error for any non-2xx
 // status and for any transport failure.
 func (t *Transport) do(ctx context.Context, method, path string, query map[string]any, body any) ([]byte, error) {
+	base, err := url.Parse(t.baseURL)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" || strings.ContainsAny(t.baseURL, "?#") {
+		return nil, &ErrValidationError{Message: "expected an HTTP(S) base URL without query or fragment"}
+	}
 	fullURL := t.baseURL + path + buildQuery(query)
 
 	var reader io.Reader
@@ -149,6 +153,11 @@ func (t *Transport) do(ctx context.Context, method, path string, query map[strin
 		return nil, &ErrConnectionError{URL: fullURL, Err: err}
 	}
 	for k, v := range t.headers {
+		for i := 0; i < len(v); i++ {
+			if v[i] == 127 || (v[i] < 32 && v[i] != '\t') {
+				return nil, &ErrValidationError{Message: "invalid HTTP header value for " + k}
+			}
+		}
 		req.Header.Set(k, v)
 	}
 	if req.Header.Get("Accept") == "" {
@@ -187,12 +196,13 @@ func apiError(status int, body []byte) error {
 		e.Payload = payload
 		if reported, ok := payload["error"].(string); ok && reported != "" {
 			e.Message = reported
+			return e
 		} else if reported, ok := payload["message"].(string); ok && reported != "" {
 			e.Message = reported
+			return e
 		}
-		return e
 	}
-	if text := strings.TrimSpace(string(body)); text != "" {
+	if text := strings.TrimSpace(strings.ToValidUTF8(string(body), "�")); text != "" {
 		const maxLen = 500
 		if len(text) > maxLen {
 			end := maxLen
@@ -216,6 +226,9 @@ func (t *Transport) doJSON(ctx context.Context, method, path string, query map[s
 	}
 	if out == nil {
 		return nil
+	}
+	if !utf8.Valid(raw) {
+		return &ErrValidationError{Message: "invalid UTF-8 in JSON response"}
 	}
 	// Go nil slices can represent empty lists. Object endpoints require an object.
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) && reflect.Indirect(reflect.ValueOf(out)).Kind() != reflect.Slice {
@@ -252,4 +265,24 @@ func (t *Transport) doText(ctx context.Context, method, path string, query map[s
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// decodeRows preserves a Go nil slice but refuses null rows. encoding/json
+// otherwise silently materializes a zero-valued struct for each null.
+func decodeRows[T any](raw json.RawMessage) ([]T, error) {
+	var rows []*T
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, &ErrValidationError{Message: "invalid list response: " + err.Error()}
+	}
+	if rows == nil {
+		return nil, nil
+	}
+	out := make([]T, len(rows))
+	for i, row := range rows {
+		if row == nil {
+			return nil, &ErrValidationError{Message: fmt.Sprintf("null row at index %d", i)}
+		}
+		out[i] = *row
+	}
+	return out, nil
 }

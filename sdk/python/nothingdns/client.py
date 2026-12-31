@@ -331,7 +331,8 @@ class ZonesResource(_Namespace):
             The raw zone-file text, ready to write to disk or feed to
             ``named-checkzone``.
         """
-        return self._t.get(f"/api/v1/zones/{self._t.escape(zone)}/export", raw=True)
+        text: str = self._t.get(f"/api/v1/zones/{self._t.escape(zone)}/export", raw=True)
+        return text
 
     def ptr_bulk(
         self,
@@ -1068,7 +1069,10 @@ def from_env(**overrides: Any) -> NothingDNSClient:
         "base_url": os.environ.get("NOTHINGDNS_URL", DEFAULT_BASE_URL),
     }
     if "timeout" not in overrides:
-        kwargs["timeout"] = float(os.environ.get("NOTHINGDNS_TIMEOUT", DEFAULT_TIMEOUT))
+        try:
+            kwargs["timeout"] = float(os.environ.get("NOTHINGDNS_TIMEOUT", DEFAULT_TIMEOUT))
+        except ValueError as exc:
+            raise NothingDNSValidationError("Invalid NOTHINGDNS_TIMEOUT") from exc
     token = os.environ.get("NOTHINGDNS_TOKEN")
     if token:
         kwargs["token"] = token

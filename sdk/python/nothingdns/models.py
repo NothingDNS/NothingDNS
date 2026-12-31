@@ -10,18 +10,65 @@ extra fields, so a newer server never breaks an older client.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .errors import NothingDNSValidationError
+
 
 def _d(data: Any) -> Dict[str, Any]:
-    """Coerce a JSON value into a dict (returns ``{}`` for None/non-objects)."""
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        raise NothingDNSValidationError("Expected a JSON object")
+    return data
 
 
 def _l(data: Any) -> List[Any]:
-    """Coerce a JSON value into a list (returns ``[]`` for None/non-arrays)."""
-    return data if isinstance(data, list) else []
+    if data is None:  # Go nil slice
+        return []
+    if not isinstance(data, list):
+        raise NothingDNSValidationError("Expected a JSON array")
+    return data
+
+
+def _strings(data: Any) -> list[str]:
+    items = _l(data)
+    if not all(isinstance(item, str) for item in items):
+        raise NothingDNSValidationError("Expected a string array")
+    return list(items)
+
+
+def _boolean(value: Any) -> bool:
+    if isinstance(value, str):
+        value = value.lower()
+    if value in (True, "true", "1"):
+        return True
+    if value in (False, "false", "0", None):
+        return False
+    raise NothingDNSValidationError("Expected a boolean")
+
+
+def _integer(value: Any) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        raise NothingDNSValidationError("Expected an integer")
+    try:
+        return int(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise NothingDNSValidationError("Expected an integer") from exc
+
+
+def _number(value: Any) -> float:
+    if value is None:
+        return 0.0
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise NothingDNSValidationError("Expected a number") from exc
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise NothingDNSValidationError("Expected a finite number")
+    return number
 
 
 # --------------------------------------------------------------------------
@@ -57,11 +104,11 @@ class CacheStats:
     def from_dict(cls, data: Dict[str, Any]) -> "CacheStats":
         d = _d(data)
         return cls(
-            size=int(d.get("size", 0) or 0),
-            capacity=int(d.get("capacity", 0) or 0),
-            hits=int(d.get("hits", 0) or 0),
-            misses=int(d.get("misses", 0) or 0),
-            hit_ratio=float(d.get("hit_ratio", 0.0) or 0.0),
+            size=_integer(d.get("size", 0)),
+            capacity=_integer(d.get("capacity", 0)),
+            hits=_integer(d.get("hits", 0)),
+            misses=_integer(d.get("misses", 0)),
+            hit_ratio=_number(d.get("hit_ratio", 0.0)),
         )
 
 
@@ -79,11 +126,11 @@ class ClusterSummary:
     def from_dict(cls, data: Dict[str, Any]) -> "ClusterSummary":
         d = _d(data)
         return cls(
-            enabled=bool(d.get("enabled", False)),
+            enabled=_boolean(d.get("enabled", False)),
             node_id=d.get("node_id", ""),
-            node_count=int(d.get("node_count", 0) or 0),
-            alive_count=int(d.get("alive_count", 0) or 0),
-            healthy=bool(d.get("healthy", False)),
+            node_count=_integer(d.get("node_count", 0)),
+            alive_count=_integer(d.get("alive_count", 0)),
+            healthy=_boolean(d.get("healthy", False)),
         )
 
 
@@ -105,8 +152,10 @@ class StatusResponse:
             status=d.get("status", ""),
             timestamp=d.get("timestamp"),
             version=d.get("version", ""),
-            cache=CacheStats.from_dict(d["cache"]) if d.get("cache") else None,
-            cluster=ClusterSummary.from_dict(d["cluster"]) if d.get("cluster") else None,
+            cache=CacheStats.from_dict(d["cache"]) if d.get("cache") is not None else None,
+            cluster=ClusterSummary.from_dict(d["cluster"])
+            if d.get("cluster") is not None
+            else None,
         )
 
 
@@ -121,10 +170,10 @@ class DNS64Config:
     def from_dict(cls, data: Dict[str, Any]) -> "DNS64Config":
         d = _d(data)
         return cls(
-            enabled=bool(d.get("enabled", False)),
+            enabled=_boolean(d.get("enabled", False)),
             prefix=d.get("prefix", ""),
-            prefix_len=int(d.get("prefix_len", 0) or 0),
-            exclude_nets=[str(n) for n in _l(d.get("exclude_nets"))],
+            prefix_len=_integer(d.get("prefix_len", 0)),
+            exclude_nets=_strings(d.get("exclude_nets")),
         )
 
 
@@ -137,7 +186,7 @@ class CookieConfig:
     def from_dict(cls, data: Dict[str, Any]) -> "CookieConfig":
         d = _d(data)
         return cls(
-            enabled=bool(d.get("enabled", False)),
+            enabled=_boolean(d.get("enabled", False)),
             secret_rotation=d.get("secret_rotation", ""),
         )
 
@@ -157,10 +206,10 @@ class ServerConfig:
         d = _d(data)
         return cls(
             version=d.get("version", ""),
-            listen_port=int(d.get("listen_port", 0) or 0),
+            listen_port=_integer(d.get("listen_port", 0)),
             log_level=d.get("log_level", ""),
-            dns64=DNS64Config.from_dict(d["dns64"]) if d.get("dns64") else None,
-            cookie=CookieConfig.from_dict(d["cookie"]) if d.get("cookie") else None,
+            dns64=DNS64Config.from_dict(d["dns64"]) if d.get("dns64") is not None else None,
+            cookie=CookieConfig.from_dict(d["cookie"]) if d.get("cookie") is not None else None,
         )
 
 
@@ -209,7 +258,7 @@ class User:
             role=d.get("role", "viewer"),
             created_at=d.get("created_at"),
             updated_at=d.get("updated_at"),
-            config_defined=bool(d.get("config_defined", False)),
+            config_defined=_boolean(d.get("config_defined", False)),
         )
 
 
@@ -246,12 +295,12 @@ class SOA:
         return cls(
             mname=d.get("mname", ""),
             rname=d.get("rname", ""),
-            ttl=int(d.get("ttl", 0) or 0),
-            serial=int(d.get("serial", 0) or 0),
-            refresh=int(d.get("refresh", 0) or 0),
-            retry=int(d.get("retry", 0) or 0),
-            expire=int(d.get("expire", 0) or 0),
-            minimum=int(d.get("minimum", 0) or 0),
+            ttl=_integer(d.get("ttl", 0)),
+            serial=_integer(d.get("serial", 0)),
+            refresh=_integer(d.get("refresh", 0)),
+            retry=_integer(d.get("retry", 0)),
+            expire=_integer(d.get("expire", 0)),
+            minimum=_integer(d.get("minimum", 0)),
         )
 
 
@@ -268,8 +317,8 @@ class Zone:
         d = _d(data)
         return cls(
             name=d.get("name", ""),
-            serial=int(d.get("serial", 0) or 0),
-            records=int(d.get("records", 0) or 0),
+            serial=_integer(d.get("serial", 0)),
+            records=_integer(d.get("records", 0)),
         )
 
 
@@ -284,8 +333,8 @@ class ZoneList:
         d = _d(data)
         return cls(
             zones=[Zone.from_dict(z) for z in _l(d.get("zones"))],
-            total=int(d.get("total", 0) or 0),
-            truncated=bool(d.get("truncated", False)),
+            total=_integer(d.get("total", 0)),
+            truncated=_boolean(d.get("truncated", False)),
         )
 
 
@@ -304,10 +353,10 @@ class ZoneDetail:
         d = _d(data)
         return cls(
             name=d.get("name", ""),
-            serial=int(d.get("serial", 0) or 0),
-            records=int(d.get("records", 0) or 0),
-            soa=SOA.from_dict(d["soa"]) if d.get("soa") else None,
-            nameservers=[str(n) for n in _l(d.get("nameservers"))],
+            serial=_integer(d.get("serial", 0)),
+            records=_integer(d.get("records", 0)),
+            soa=SOA.from_dict(d["soa"]) if d.get("soa") is not None else None,
+            nameservers=_strings(d.get("nameservers")),
         )
 
 
@@ -326,7 +375,7 @@ class Record:
         return cls(
             name=d.get("name", ""),
             type=d.get("type", ""),
-            ttl=int(d.get("ttl", 0) or 0),
+            ttl=_integer(d.get("ttl", 0)),
             class_=d.get("class", ""),
             data=d.get("data", ""),
         )
@@ -343,8 +392,8 @@ class RecordList:
         d = _d(data)
         return cls(
             records=[Record.from_dict(r) for r in _l(d.get("records"))],
-            total=int(d.get("total", 0) or 0),
-            truncated=bool(d.get("truncated", False)),
+            total=_integer(d.get("total", 0)),
+            truncated=_boolean(d.get("truncated", False)),
         )
 
 
@@ -364,10 +413,10 @@ class SlaveZone:
         return cls(
             zone=d.get("zone", ""),
             masters=d.get("masters", ""),
-            serial=int(d.get("serial", 0) or 0),
+            serial=_integer(d.get("serial", 0)),
             last_transfer=d.get("last_transfer"),
             status=d.get("status", ""),
-            records=int(d.get("records", 0) or 0),
+            records=_integer(d.get("records", 0)),
         )
 
 
@@ -405,8 +454,8 @@ class PTRChange:
             aName=d.get("aName", ""),
             aZone=d.get("aZone", ""),
             action=d.get("action", ""),
-            ptrExist=bool(d.get("ptrExist", False)),
-            aExist=bool(d.get("aExist", False)),
+            ptrExist=_boolean(d.get("ptrExist", False)),
+            aExist=_boolean(d.get("aExist", False)),
             oldPtr=d.get("oldPtr", ""),
             oldA=d.get("oldA", ""),
             revRecord=d.get("revRecord", ""),
@@ -429,12 +478,12 @@ class PTRBulkPreview:
     def from_dict(cls, data: Dict[str, Any]) -> "PTRBulkPreview":
         d = _d(data)
         return cls(
-            preview=bool(d.get("preview", True)),
-            total=int(d.get("total", 0) or 0),
-            willAdd=int(d.get("willAdd", 0) or 0),
-            willAddA=int(d.get("willAddA", 0) or 0),
-            willSkip=int(d.get("willSkip", 0) or 0),
-            willOverride=int(d.get("willOverride", 0) or 0),
+            preview=_boolean(d.get("preview", True)),
+            total=_integer(d.get("total", 0)),
+            willAdd=_integer(d.get("willAdd", 0)),
+            willAddA=_integer(d.get("willAddA", 0)),
+            willSkip=_integer(d.get("willSkip", 0)),
+            willOverride=_integer(d.get("willOverride", 0)),
             changes=[PTRChange.from_dict(c) for c in _l(d.get("changes"))],
         )
 
@@ -453,11 +502,11 @@ class PTRBulkResult:
     def from_dict(cls, data: Dict[str, Any]) -> "PTRBulkResult":
         d = _d(data)
         return cls(
-            added=int(d.get("added", 0) or 0),
-            addedA=int(d.get("addedA", 0) or 0),
-            exists=int(d.get("exists", 0) or 0),
-            existsA=int(d.get("existsA", 0) or 0),
-            skipped=int(d.get("skipped", 0) or 0),
+            added=_integer(d.get("added", 0)),
+            addedA=_integer(d.get("addedA", 0)),
+            exists=_integer(d.get("exists", 0)),
+            existsA=_integer(d.get("existsA", 0)),
+            skipped=_integer(d.get("skipped", 0)),
         )
 
 
@@ -480,8 +529,8 @@ class PTRLookup:
             ptr=d.get("ptr", ""),
             ptrFQDN=d.get("ptrFQDN", ""),
             target=d.get("target", ""),
-            ttl=int(d.get("ttl", 0) or 0),
-            found=bool(d.get("found", False)),
+            ttl=_integer(d.get("ttl", 0)),
+            found=_boolean(d.get("found", False)),
         )
 
 
@@ -531,9 +580,9 @@ class ACLRule:
         d = _d(data)
         return cls(
             name=d.get("name", ""),
-            networks=[str(n) for n in _l(d.get("networks"))],
+            networks=_strings(d.get("networks")),
             action=d.get("action", ""),
-            types=[str(t) for t in _l(d.get("types"))],
+            types=_strings(d.get("types")),
             redirect=d.get("redirect", ""),
         )
 
@@ -549,8 +598,8 @@ class RecursionAllowList:
     def from_dict(cls, data: Dict[str, Any]) -> "RecursionAllowList":
         d = _d(data)
         return cls(
-            allow_all=bool(d.get("allow_all", False)),
-            networks=[str(n) for n in _l(d.get("networks"))],
+            allow_all=_boolean(d.get("allow_all", False)),
+            networks=_strings(d.get("networks")),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -574,10 +623,10 @@ class ACLConfig:
             rules=[ACLRule.from_dict(r) for r in _l(d.get("rules"))],
             allow_recursion=(
                 RecursionAllowList.from_dict(d["allow_recursion"])
-                if d.get("allow_recursion")
+                if d.get("allow_recursion") is not None
                 else None
             ),
-            persistent=bool(d.get("persistent", False)),
+            persistent=_boolean(d.get("persistent", False)),
             policy_file=d.get("policy_file", ""),
         )
 
@@ -598,10 +647,10 @@ class BlocklistStats:
     def from_dict(cls, data: Dict[str, Any]) -> "BlocklistStats":
         d = _d(data)
         return cls(
-            enabled=bool(d.get("enabled", False)),
-            total_rules=int(d.get("total_rules", 0) or 0),
-            files_count=int(d.get("files_count", 0) or 0),
-            urls_count=int(d.get("urls_count", 0) or 0),
+            enabled=_boolean(d.get("enabled", False)),
+            total_rules=_integer(d.get("total_rules", 0)),
+            files_count=_integer(d.get("files_count", 0)),
+            urls_count=_integer(d.get("urls_count", 0)),
         )
 
 
@@ -619,8 +668,8 @@ class BlocklistSource:
         return cls(
             id=d.get("id", ""),
             type=d.get("type", ""),
-            enabled=bool(d.get("enabled", True)),
-            domains=int(d.get("domains", 0) or 0),
+            enabled=_boolean(d.get("enabled", True)),
+            domains=_integer(d.get("domains", 0)),
         )
 
 
@@ -645,14 +694,14 @@ class RPZStats:
     def from_dict(cls, data: Dict[str, Any]) -> "RPZStats":
         d = _d(data)
         return cls(
-            enabled=bool(d.get("enabled", False)),
-            total_rules=int(d.get("total_rules", 0) or 0),
-            qname_rules=int(d.get("qname_rules", 0) or 0),
-            client_ip_rules=int(d.get("client_ip_rules", 0) or 0),
-            resp_ip_rules=int(d.get("resp_ip_rules", 0) or 0),
-            files_count=int(d.get("files_count", 0) or 0),
-            total_matches=int(d.get("total_matches", 0) or 0),
-            total_lookups=int(d.get("total_lookups", 0) or 0),
+            enabled=_boolean(d.get("enabled", False)),
+            total_rules=_integer(d.get("total_rules", 0)),
+            qname_rules=_integer(d.get("qname_rules", 0)),
+            client_ip_rules=_integer(d.get("client_ip_rules", 0)),
+            resp_ip_rules=_integer(d.get("resp_ip_rules", 0)),
+            files_count=_integer(d.get("files_count", 0)),
+            total_matches=_integer(d.get("total_matches", 0)),
+            total_lookups=_integer(d.get("total_lookups", 0)),
             last_reload=d.get("last_reload"),
         )
 
@@ -675,7 +724,7 @@ class RPZRule:
             trigger=d.get("trigger", ""),
             override_data=d.get("override_data", ""),
             policy_name=d.get("policy_name", ""),
-            priority=int(d.get("priority", 0) or 0),
+            priority=_integer(d.get("priority", 0)),
         )
 
 
@@ -690,8 +739,8 @@ class RPZRuleList:
         d = _d(data)
         return cls(
             rules=[RPZRule.from_dict(r) for r in _l(d.get("rules"))],
-            total=int(d.get("total", 0) or 0),
-            truncated=bool(d.get("truncated", False)),
+            total=_integer(d.get("total", 0)),
+            truncated=_boolean(d.get("truncated", False)),
         )
 
 
@@ -709,8 +758,8 @@ class DNSSECStatus:
     def from_dict(cls, data: Dict[str, Any]) -> "DNSSECStatus":
         d = _d(data)
         return cls(
-            enabled=bool(d.get("enabled", False)),
-            require_dnssec=bool(d.get("require_dnssec", False)),
+            enabled=_boolean(d.get("enabled", False)),
+            require_dnssec=_boolean(d.get("require_dnssec", False)),
         )
 
 
@@ -727,11 +776,11 @@ class DNSSECKey:
     def from_dict(cls, data: Dict[str, Any]) -> "DNSSECKey":
         d = _d(data)
         return cls(
-            keyTag=int(d.get("keyTag", 0) or 0),
-            algorithm=int(d.get("algorithm", 0) or 0),
-            flags=int(d.get("flags", 0) or 0),
-            isKSK=bool(d.get("isKSK", False)),
-            isZSK=bool(d.get("isZSK", False)),
+            keyTag=_integer(d.get("keyTag", 0)),
+            algorithm=_integer(d.get("algorithm", 0)),
+            flags=_integer(d.get("flags", 0)),
+            isKSK=_boolean(d.get("isKSK", False)),
+            isZSK=_boolean(d.get("isZSK", False)),
             zone=d.get("zone", ""),
         )
 
@@ -766,10 +815,10 @@ class UpstreamHealth:
         d = _d(data)
         return cls(
             address=d.get("address", ""),
-            healthy=bool(d.get("healthy", False)),
-            queries=int(d.get("queries", 0) or 0),
-            failed=int(d.get("failed", 0) or 0),
-            failovers=int(d.get("failovers", 0) or 0),
+            healthy=_boolean(d.get("healthy", False)),
+            queries=_integer(d.get("queries", 0)),
+            failed=_integer(d.get("failed", 0)),
+            failovers=_integer(d.get("failovers", 0)),
         )
 
 
@@ -784,8 +833,8 @@ class UpstreamServer:
         d = _d(data)
         return cls(
             address=d.get("address", ""),
-            healthy=bool(d.get("healthy", False)),
-            latency_ms=float(d.get("latency_ms", 0.0) or 0.0),
+            healthy=_boolean(d.get("healthy", False)),
+            latency_ms=_number(d.get("latency_ms", 0.0)),
         )
 
 
@@ -818,12 +867,12 @@ class GeoIPStats:
     def from_dict(cls, data: Dict[str, Any]) -> "GeoIPStats":
         d = _d(data)
         return cls(
-            enabled=bool(d.get("enabled", False)),
-            rules=int(d.get("rules", 0) or 0),
-            mmdb_loaded=bool(d.get("mmdb_loaded", False)),
-            lookups=int(d.get("lookups", 0) or 0),
-            hits=int(d.get("hits", 0) or 0),
-            misses=int(d.get("misses", 0) or 0),
+            enabled=_boolean(d.get("enabled", False)),
+            rules=_integer(d.get("rules", 0)),
+            mmdb_loaded=_boolean(d.get("mmdb_loaded", False)),
+            lookups=_integer(d.get("lookups", 0)),
+            hits=_integer(d.get("hits", 0)),
+            misses=_integer(d.get("misses", 0)),
         )
 
 
@@ -843,10 +892,10 @@ class GossipStats:
     def from_dict(cls, data: Dict[str, Any]) -> "GossipStats":
         d = _d(data)
         return cls(
-            messages_sent=int(d.get("messages_sent", 0) or 0),
-            messages_received=int(d.get("messages_received", 0) or 0),
-            ping_sent=int(d.get("ping_sent", 0) or 0),
-            ping_received=int(d.get("ping_received", 0) or 0),
+            messages_sent=_integer(d.get("messages_sent", 0)),
+            messages_received=_integer(d.get("messages_received", 0)),
+            ping_sent=_integer(d.get("ping_sent", 0)),
+            ping_received=_integer(d.get("ping_received", 0)),
         )
 
 
@@ -864,10 +913,10 @@ class RaftStats:
         d = _d(data)
         return cls(
             state=d.get("state", ""),
-            term=int(d.get("term", 0) or 0),
-            commit_index=int(d.get("commit_index", 0) or 0),
-            applied_index=int(d.get("applied_index", 0) or 0),
-            is_leader=bool(d.get("is_leader", False)),
+            term=_integer(d.get("term", 0)),
+            commit_index=_integer(d.get("commit_index", 0)),
+            applied_index=_integer(d.get("applied_index", 0)),
+            is_leader=_boolean(d.get("is_leader", False)),
             leader_id=d.get("leader_id", ""),
         )
 
@@ -886,13 +935,13 @@ class ClusterMetrics:
     def from_dict(cls, data: Dict[str, Any]) -> "ClusterMetrics":
         d = _d(data)
         return cls(
-            queries_total=int(d.get("queries_total", 0) or 0),
-            queries_per_sec=float(d.get("queries_per_sec", 0.0) or 0.0),
-            cache_hits=int(d.get("cache_hits", 0) or 0),
-            cache_misses=int(d.get("cache_misses", 0) or 0),
-            cache_hit_rate=float(d.get("cache_hit_rate", 0.0) or 0.0),
-            latency_avg_ms=float(d.get("latency_avg_ms", 0.0) or 0.0),
-            latency_p99_ms=float(d.get("latency_p99_ms", 0.0) or 0.0),
+            queries_total=_integer(d.get("queries_total", 0)),
+            queries_per_sec=_number(d.get("queries_per_sec", 0.0)),
+            cache_hits=_integer(d.get("cache_hits", 0)),
+            cache_misses=_integer(d.get("cache_misses", 0)),
+            cache_hit_rate=_number(d.get("cache_hit_rate", 0.0)),
+            latency_avg_ms=_number(d.get("latency_avg_ms", 0.0)),
+            latency_p99_ms=_number(d.get("latency_p99_ms", 0.0)),
         )
 
 
@@ -915,12 +964,14 @@ class ClusterStatus:
         return cls(
             node_id=d.get("node_id", ""),
             consensus=d.get("consensus", ""),
-            node_count=int(d.get("node_count", 0) or 0),
-            alive_count=int(d.get("alive_count", 0) or 0),
-            healthy=bool(d.get("healthy", False)),
-            gossip=GossipStats.from_dict(d["gossip"]) if d.get("gossip") else None,
-            raft=RaftStats.from_dict(d["raft"]) if d.get("raft") else None,
-            metrics=ClusterMetrics.from_dict(d["metrics"]) if d.get("metrics") else None,
+            node_count=_integer(d.get("node_count", 0)),
+            alive_count=_integer(d.get("alive_count", 0)),
+            healthy=_boolean(d.get("healthy", False)),
+            gossip=GossipStats.from_dict(d["gossip"]) if d.get("gossip") is not None else None,
+            raft=RaftStats.from_dict(d["raft"]) if d.get("raft") is not None else None,
+            metrics=ClusterMetrics.from_dict(d["metrics"])
+            if d.get("metrics") is not None
+            else None,
         )
 
 
@@ -949,20 +1000,20 @@ class ClusterNode:
         return cls(
             id=d.get("id", ""),
             addr=d.get("addr", ""),
-            port=int(d.get("port", 0) or 0),
+            port=_integer(d.get("port", 0)),
             state=d.get("state", ""),
             role=d.get("role", ""),
             region=d.get("region", ""),
             zone=d.get("zone", ""),
-            weight=int(d.get("weight", 0) or 0),
+            weight=_integer(d.get("weight", 0)),
             http_addr=d.get("http_addr", ""),
-            version=int(d.get("version", 0) or 0),
-            health_score=int(d.get("health_score", 0) or 0),
-            queries_per_second=float(d.get("queries_per_second", 0.0) or 0.0),
-            latency_ms=float(d.get("latency_ms", 0.0) or 0.0),
-            cpu_percent=float(d.get("cpu_percent", 0.0) or 0.0),
-            memory_percent=float(d.get("memory_percent", 0.0) or 0.0),
-            active_connections=int(d.get("active_connections", 0) or 0),
+            version=_integer(d.get("version", 0)),
+            health_score=_integer(d.get("health_score", 0)),
+            queries_per_second=_number(d.get("queries_per_second", 0.0)),
+            latency_ms=_number(d.get("latency_ms", 0.0)),
+            cpu_percent=_number(d.get("cpu_percent", 0.0)),
+            memory_percent=_number(d.get("memory_percent", 0.0)),
+            active_connections=_integer(d.get("active_connections", 0)),
         )
 
 
@@ -998,14 +1049,14 @@ class DashboardStats:
     def from_dict(cls, data: Dict[str, Any]) -> "DashboardStats":
         d = _d(data)
         return cls(
-            uptime=int(d.get("uptime", 0) or 0),
-            queriesTotal=int(d.get("queriesTotal", 0) or 0),
-            queriesPerSec=float(d.get("queriesPerSec", 0.0) or 0.0),
-            cacheHitRate=float(d.get("cacheHitRate", 0.0) or 0.0),
-            blockedQueries=int(d.get("blockedQueries", 0) or 0),
-            activeClients=int(d.get("activeClients", 0) or 0),
-            zoneCount=int(d.get("zoneCount", 0) or 0),
-            upstreamLatency=int(d.get("upstreamLatency", 0) or 0),
+            uptime=_integer(d.get("uptime", 0)),
+            queriesTotal=_integer(d.get("queriesTotal", 0)),
+            queriesPerSec=_number(d.get("queriesPerSec", 0.0)),
+            cacheHitRate=_number(d.get("cacheHitRate", 0.0)),
+            blockedQueries=_integer(d.get("blockedQueries", 0)),
+            activeClients=_integer(d.get("activeClients", 0)),
+            zoneCount=_integer(d.get("zoneCount", 0)),
+            upstreamLatency=_integer(d.get("upstreamLatency", 0)),
         )
 
 
@@ -1035,10 +1086,10 @@ class QueryEvent:
             domain=d.get("domain", ""),
             queryType=d.get("queryType", ""),
             responseCode=d.get("responseCode", ""),
-            answers=[str(a) for a in _l(d.get("answers"))],
-            duration=int(d.get("duration", 0) or 0),
-            cached=bool(d.get("cached", False)),
-            blocked=bool(d.get("blocked", False)),
+            answers=_strings(d.get("answers")),
+            duration=_integer(d.get("duration", 0)),
+            cached=_boolean(d.get("cached", False)),
+            blocked=_boolean(d.get("blocked", False)),
             protocol=d.get("protocol", ""),
         )
 
@@ -1067,10 +1118,10 @@ class QueryLogEntry:
             domain=d.get("domain", ""),
             query_type=d.get("query_type", ""),
             response_code=d.get("response_code", ""),
-            answers=[str(a) for a in _l(d.get("answers"))],
-            duration_ms=int(d.get("duration_ms", 0) or 0),
-            cached=bool(d.get("cached", False)),
-            blocked=bool(d.get("blocked", False)),
+            answers=_strings(d.get("answers")),
+            duration_ms=_integer(d.get("duration_ms", 0)),
+            cached=_boolean(d.get("cached", False)),
+            blocked=_boolean(d.get("blocked", False)),
             protocol=d.get("protocol", ""),
         )
 
@@ -1089,9 +1140,9 @@ class QueryLogPage:
         d = _d(data)
         return cls(
             queries=[QueryLogEntry.from_dict(q) for q in _l(d.get("queries"))],
-            total=int(d.get("total", 0) or 0),
-            offset=int(d.get("offset", 0) or 0),
-            limit=int(d.get("limit", 0) or 0),
+            total=_integer(d.get("total", 0)),
+            offset=_integer(d.get("offset", 0)),
+            limit=_integer(d.get("limit", 0)),
         )
 
 
@@ -1103,7 +1154,7 @@ class TopDomain:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "TopDomain":
         d = _d(data)
-        return cls(domain=d.get("domain", ""), count=int(d.get("count", 0) or 0))
+        return cls(domain=d.get("domain", ""), count=_integer(d.get("count", 0)))
 
 
 @dataclass(frozen=True)
@@ -1116,7 +1167,7 @@ class TopDomains:
         d = _d(data)
         return cls(
             domains=[TopDomain.from_dict(x) for x in _l(d.get("domains"))],
-            limit=int(d.get("limit", 0) or 0),
+            limit=_integer(d.get("limit", 0)),
         )
 
 
@@ -1135,10 +1186,10 @@ class MetricsHistory:
     def from_dict(cls, data: Dict[str, Any]) -> "MetricsHistory":
         d = _d(data)
         return cls(
-            timestamps=[int(t) for t in _l(d.get("timestamps"))],
-            queries=[int(t) for t in _l(d.get("queries"))],
-            cache_hits=[int(t) for t in _l(d.get("cache_hits"))],
-            cache_misses=[int(t) for t in _l(d.get("cache_misses"))],
-            latency_ms=[int(t) for t in _l(d.get("latency_ms"))],
-            count=int(d.get("count", 0) or 0),
+            timestamps=[_integer(t) for t in _l(d.get("timestamps"))],
+            queries=[_integer(t) for t in _l(d.get("queries"))],
+            cache_hits=[_integer(t) for t in _l(d.get("cache_hits"))],
+            cache_misses=[_integer(t) for t in _l(d.get("cache_misses"))],
+            latency_ms=[_integer(t) for t in _l(d.get("latency_ms"))],
+            count=_integer(d.get("count", 0)),
         )

@@ -11,16 +11,26 @@
  * breaks an older client.
  */
 
+import { NothingDNSValidationError } from './errors.js';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Decode helpers — defensive against missing/typed-wrong fields. */
 /** JSON object type used by the mappers below. */
 type JsonObject = { [key: string]: unknown };
 
-const asRecord = (value: unknown): JsonObject =>
-  typeof value === 'object' && value !== null ? (value as JsonObject) : {};
+function asRecord(value: unknown): JsonObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new NothingDNSValidationError('Expected a JSON object');
+  }
+  return value as JsonObject;
+}
 
-const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+function asArray(value: unknown): unknown[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new NothingDNSValidationError('Expected a JSON array');
+  return value;
+}
 
 const str = (value: unknown, fallback = ''): string =>
   typeof value === 'string' ? value : fallback;
@@ -31,7 +41,10 @@ const num = (value: unknown, fallback = 0): number =>
 const bool = (value: unknown, fallback = false): boolean =>
   typeof value === 'boolean' ? value : fallback;
 
-const strArray = (value: unknown): string[] => asArray(value).map((item) => str(item));
+const strArray = (value: unknown): string[] => asArray(value).map((item) => {
+  if (typeof item !== 'string') throw new NothingDNSValidationError('Expected a string array');
+  return item;
+});
 
 /* -------------------------------------------------------------------------- */
 /* Health & status                                                             */
@@ -1006,7 +1019,12 @@ export interface MetricsHistory {
 
 const metricsHistoryFromJson = (json: unknown): MetricsHistory => {
   const d = asRecord(json);
-  const nums = (value: unknown): number[] => asArray(value).map((item) => num(item));
+  const nums = (value: unknown): number[] => asArray(value).map((item) => {
+    if (typeof item !== 'number' || !Number.isFinite(item)) {
+      throw new NothingDNSValidationError('Invalid metrics history sample');
+    }
+    return item;
+  });
   return {
     timestamps: nums(d.timestamps),
     queries: nums(d.queries),
