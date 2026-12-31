@@ -50,6 +50,7 @@ type Server struct {
 	stopped          bool
 	runtimeMu        sync.RWMutex
 	httpServer       *http.Server
+	listener         net.Listener
 	tlsCerts         atomic.Pointer[server.CertReloader] // HTTPS certificate; ReloadTLS re-reads it (F610)
 	zoneManager      *zone.Manager
 	cache            *cache.Cache
@@ -926,6 +927,7 @@ func (s *Server) Start() error {
 
 	// Start rate limiter cleanup after listener setup succeeds, so failed
 	// startup does not leave background goroutines behind.
+	s.listener = ln
 	s.stopCh = make(chan struct{})
 	s.rateLimitWg.Add(1)
 	go s.rateLimitCleanupLoop()
@@ -1003,6 +1005,11 @@ func (s *Server) Stop() error {
 	defer cancel()
 
 	err := s.httpServer.Shutdown(ctx)
+	// Shutdown closes only a listener that Serve has registered already: right
+	// after Start the port would stay open until the serving goroutine runs.
+	if closeErr := s.listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		util.Warnf("failed to close API listener: %v", closeErr)
+	}
 	if err == nil {
 		s.started = false
 	}
