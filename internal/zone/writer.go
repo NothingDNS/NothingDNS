@@ -176,7 +176,7 @@ func stripZoneControlChars(s string) string {
 // record would change, replaced by its canonical form.
 func formatRDataForZone(r Record) string {
 	text := plainRDataForZone(r)
-	if !strings.ContainsAny(r.RData, ";()\"\\") && strings.TrimSpace(r.RData) == r.RData {
+	if plainlyQuoted(r) {
 		return text
 	}
 	served := protocol.ParseRDataText(r.Type, r.RData)
@@ -192,6 +192,44 @@ func formatRDataForZone(r Record) string {
 		return text
 	}
 	return fmt.Sprintf("\\# %d %X", n, wire[:n]) // RFC 3597 §5
+}
+
+// plainlyQuoted reports, without parsing, that the RDATA text of r means the
+// same in a zone file: every `;`, parenthesis, backslash and repeated space is inside quotes,
+// and the quotes enclose whole fields. All text from a zone file is like that,
+// so writing a large zone does not parse its records again.
+func plainlyQuoted(r Record) bool {
+	s := r.RData
+	if strings.TrimSpace(s) != s {
+		return false
+	}
+	special := strings.ContainsAny(s, ";()\"\\")
+	switch strings.ToUpper(r.Type) {
+	case "TXT", "SPF", "DKIM":
+		return !special || isQuotedCharacterStrings(s) // anything else is quoted as one string
+	}
+	if !special && !strings.Contains(s, "  ") && !strings.Contains(s, "\t") {
+		return true
+	}
+	inQuotes := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"':
+			// An opening quote follows a space, a closing one precedes it.
+			if next := i + 1; inQuotes && next < len(s) && s[next] != ' ' && s[next] != '\t' {
+				return false
+			}
+			if !inQuotes && i > 0 && s[i-1] != ' ' && s[i-1] != '\t' {
+				return false
+			}
+			inQuotes = !inQuotes
+		case c == '\\' && inQuotes:
+			i++
+		case !inQuotes && (c == ';' || c == '(' || c == ')' || c == '\\' || c == '\t' || c == ' ' && s[i+1] == ' '):
+			return false
+		}
+	}
+	return !inQuotes
 }
 
 // readsBackAs reports whether a zone file with text as the RDATA of a record

@@ -50,6 +50,7 @@ func TestWrittenRecordsKeepTheirValue(t *testing.T) {
 	records := []Record{
 		{Type: "CAA", RData: "0 issue ca.example;x=1"},
 		{Type: "CAA", RData: "0 iodef mailto:a(b)c"},
+		{Type: "CAA", RData: "0 issue a  b"},
 		{Type: "HINFO", RData: "cpu os;x"},
 		{Type: "HINFO", RData: `a\;b c`},
 		{Type: "URI", RData: "10 1 https://e.org/a;b"},
@@ -85,5 +86,32 @@ func TestParseStoredSkipsNamesLikeDirectives(t *testing.T) {
 	}
 	if z.DefaultTTL != 300 || len(z.Warnings) != 2 || len(z.Records["a.w.test."]) != 1 {
 		t.Errorf("TTL %d, warnings %v, records %v", z.DefaultTTL, z.Warnings, z.Records)
+	}
+}
+
+// plainlyQuoted skips the read-back check, so it must never be wrong.
+func TestPlainlyQuotedTextReadsBack(t *testing.T) {
+	parts := []string{`"`, `\`, ";", "(", ")", " ", "a", "0", `"a"`, `\"`, "."}
+	skipped := 0
+	for _, typ := range []struct{ name, prefix, suffix string }{{"TXT", "", ""}, {"HINFO", "", ""}, {"CAA", "0 issue ", ""}, {"URI", "1 1 ", ""}, {"NAPTR", `1 1 "u" "s" `, " ."}} {
+		var walk func(text string, depth int)
+		walk = func(text string, depth int) {
+			r := Record{Type: typ.name, RData: typ.prefix + text + typ.suffix}
+			if rd := protocol.ParseRDataText(r.Type, r.RData); rd != nil && plainlyQuoted(r) {
+				skipped++
+				if !readsBackAs(rd, r.Type, plainRDataForZone(r)) {
+					t.Errorf("%s %s is not read back unchanged", r.Type, r.RData)
+				}
+			}
+			if depth > 0 {
+				for _, p := range parts {
+					walk(text+p, depth-1)
+				}
+			}
+		}
+		walk("", 3)
+	}
+	if skipped < 100 {
+		t.Fatalf("only %d texts checked", skipped)
 	}
 }
