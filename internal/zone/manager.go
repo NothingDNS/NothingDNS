@@ -360,6 +360,9 @@ func (m *Manager) Get(name string) (*Zone, bool) {
 	defer m.mu.RUnlock()
 
 	z, ok := m.zones[name]
+	if !ok {
+		z, ok = m.zones[normalizeZoneName(name)]
+	}
 	return z, ok
 }
 
@@ -475,12 +478,29 @@ func (m *Manager) CreateZone(origin string, defaultTTL uint32, soa *SOARecord, n
 	if soa.MName == "" {
 		return fmt.Errorf("SOA primary nameserver is required")
 	}
-	for i := range nsRecords {
-		nsRecords[i].NSDName = absoluteDomainName(nsRecords[i].NSDName, origin)
-		if nsRecords[i].NSDName == "" {
+	seenNS := make(map[string]bool, len(nsRecords))
+	unique := nsRecords[:0]
+	for i, ns := range nsRecords {
+		ns.NSDName = absoluteDomainName(ns.NSDName, origin)
+		if ns.NSDName == "" {
 			return fmt.Errorf("NS record %d has an empty nameserver", i)
 		}
+		target, err := protocol.ParseName(ns.NSDName)
+		if err != nil {
+			return fmt.Errorf("NS record %d: %w", i, err)
+		}
+		target.Release()
+		key := strings.ToLower(ns.NSDName)
+		if seenNS[key] {
+			continue
+		}
+		seenNS[key] = true
+		if ns.TTL == 0 {
+			ns.TTL = defaultTTL
+		}
+		unique = append(unique, ns)
 	}
+	nsRecords = unique
 
 	m.mu.Lock()
 
@@ -511,9 +531,6 @@ func (m *Manager) CreateZone(origin string, defaultTTL uint32, soa *SOARecord, n
 	})
 
 	for _, ns := range nsRecords {
-		if ns.TTL == 0 {
-			ns.TTL = defaultTTL
-		}
 		z.Records[origin] = append(z.Records[origin], Record{
 			Name:  origin,
 			TTL:   ns.TTL,
@@ -573,7 +590,7 @@ func absoluteDomainName(name, origin string) string {
 	case strings.Contains(name, "."):
 		return name + "."
 	default:
-		return name + "." + origin
+		return makeAbsolute(name, origin)
 	}
 }
 
@@ -587,19 +604,25 @@ func SOAMailbox(email, origin string) (string, error) {
 	origin = normalizeZoneName(origin)
 	email = strings.TrimSpace(email)
 	if email == "" {
-		return "hostmaster." + origin, nil
+		email = "hostmaster"
 	}
 	if at := strings.LastIndex(email, "@"); at >= 0 {
 		local, domain := email[:at], strings.TrimSuffix(email[at+1:], ".")
 		if local == "" || domain == "" || strings.ContainsAny(local, ". @") {
 			return "", fmt.Errorf("invalid admin email %q: use user@domain with no dots in the user part", email)
 		}
-		return local + "." + domain + ".", nil
+		email = local + "." + domain + "."
 	}
 	if strings.ContainsAny(email, " @") {
 		return "", fmt.Errorf("invalid admin email %q", email)
 	}
-	return absoluteDomainName(email, origin), nil
+	mailbox := absoluteDomainName(email, origin)
+	parsed, err := protocol.ParseName(mailbox)
+	if err != nil {
+		return "", fmt.Errorf("invalid admin email %q: %w", email, err)
+	}
+	parsed.Release()
+	return mailbox, nil
 }
 
 // DeleteZone removes a zone entirely. If its file cannot be removed, it changes
@@ -698,6 +721,9 @@ func (m *Manager) AddRecord(zoneName string, record Record) error {
 	}
 	setRRsetTTL(z.Records[record.Name], record.Type, record.TTL)
 	z.Records[record.Name] = append(z.Records[record.Name], record)
+	if strings.EqualFold(record.Type, "NS") {
+		syncNSOwner(z, record.Name)
+	}
 	m.bumpSerial(z)
 	z.Unlock()
 
@@ -705,6 +731,23 @@ func (m *Manager) AddRecord(zoneName string, record Record) error {
 
 	m.notifyMutation(zoneName, false)
 	return nil
+}
+
+// syncNSOwner keeps the secondary NS list used by validation and export
+// consistent with Records, even when the last NS disappears. Caller holds z.Lock.
+func syncNSOwner(z *Zone, owner string) {
+	z.NS = slices.DeleteFunc(z.NS, func(ns NSRecord) bool {
+		name := ns.Name
+		if name == "" {
+			name = z.Origin
+		}
+		return strings.EqualFold(name, owner)
+	})
+	for _, rr := range z.Records[owner] {
+		if strings.EqualFold(rr.Type, "NS") {
+			z.NS = append(z.NS, NSRecord{Name: owner, TTL: rr.TTL, NSDName: rr.RData})
+		}
+	}
 }
 
 // setRRsetTTL gives every record of rtype in records the same TTL: all RRs of
@@ -761,6 +804,9 @@ func (m *Manager) DeleteRecord(zoneName, name, rtype string) error {
 		z.Records[name] = filtered
 	}
 
+	if rtype == "NS" {
+		syncNSOwner(z, name)
+	}
 	m.bumpSerial(z)
 	z.Unlock()
 
@@ -823,6 +869,9 @@ func (m *Manager) DeleteRecordData(zoneName, name, rtype, rdata string) error {
 		z.Records[name] = filtered
 	}
 
+	if rtype == "NS" {
+		syncNSOwner(z, name)
+	}
 	m.bumpSerial(z)
 	z.Unlock()
 
@@ -924,10 +973,19 @@ func (m *Manager) UpdateRecord(zoneName string, name, rtype, oldData string, new
 		z.Unlock()
 		return fmt.Errorf("record not found: %s %s %s", name, rtype, oldData)
 	}
+	for i, existing := range z.Records[newRecord.Name] {
+		if name == newRecord.Name && i == matchIndex {
+			continue
+		}
+		if strings.EqualFold(existing.Type, newRecord.Type) && RDataEqual(newRecord.Type, existing.RData, newRecord.RData) {
+			z.Unlock()
+			return fmt.Errorf("%w: %s %s %s", ErrRecordExists, newRecord.Name, newRecord.Type, newRecord.RData)
+		}
+	}
 	if newRecord.Name == name {
 		records[matchIndex] = newRecord
 		// The updated TTL applies to the whole RRset (see setRRsetTTL).
-		setRRsetTTL(records, rtype, newRecord.TTL)
+		setRRsetTTL(records, newRecord.Type, newRecord.TTL)
 		z.Records[name] = records
 	} else {
 		// A changed owner is a move between the zone's owner-index buckets, not
@@ -935,12 +993,6 @@ func (m *Manager) UpdateRecord(zoneName string, name, rtype, oldData string, new
 		// the live zone answer the old name and return NODATA for the new one;
 		// after a write/reload the same record suddenly moved, so live and
 		// persisted state disagreed.
-		for _, existing := range z.Records[newRecord.Name] {
-			if strings.EqualFold(existing.Type, newRecord.Type) && RDataEqual(newRecord.Type, existing.RData, newRecord.RData) {
-				z.Unlock()
-				return fmt.Errorf("%w: %s %s %s", ErrRecordExists, newRecord.Name, newRecord.Type, newRecord.RData)
-			}
-		}
 		remaining := append(records[:matchIndex], records[matchIndex+1:]...)
 		if len(remaining) == 0 {
 			delete(z.Records, name)
@@ -952,6 +1004,12 @@ func (m *Manager) UpdateRecord(zoneName string, name, rtype, oldData string, new
 		z.Records[newRecord.Name] = append(target, newRecord)
 	}
 
+	if rtype == "NS" {
+		syncNSOwner(z, name)
+	}
+	if strings.EqualFold(newRecord.Type, "NS") && (name != newRecord.Name || rtype != "NS") {
+		syncNSOwner(z, newRecord.Name)
+	}
 	m.bumpSerial(z)
 	z.Unlock()
 

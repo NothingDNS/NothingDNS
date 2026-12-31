@@ -349,7 +349,7 @@ func splitCharacterStrings(fields []string) []string {
 
 // parseHINFORData parses HINFO RData: `cpu os`.
 func parseHINFORData(rdata string) RData {
-	fields, ok := parseQuotedRDataFields(rdata)
+	fields, ok := scanRDataFields(rdata, true)
 	if !ok || len(fields) != 2 {
 		return nil
 	}
@@ -639,7 +639,7 @@ func parseLOCCoordinate(fields []string, idx int, positiveHemisphere, negativeHe
 	}
 	if idx < len(fields) && !isLOCHemisphere(fields[idx], positiveHemisphere, negativeHemisphere) {
 		seconds, err := strconv.ParseFloat(fields[idx], 64)
-		if err != nil || seconds < 0 || seconds >= 60 {
+		if err != nil || !(seconds >= 0 && seconds <= 59.999) {
 			return 0, idx, false
 		}
 		secondsMS = roundFloatToInt64(seconds * 1000)
@@ -706,11 +706,17 @@ func parseLOCPrecision(field string) (uint8, bool) {
 	}
 	exponent := uint8(0)
 	value := centimeters
-	for value > 9 {
+	// Retain the original digits until the final rounding step.
+	for value >= 100 {
+		value /= 10
+		exponent++
+	}
+	if value >= 10 {
 		value = roundDiv10(value)
 		exponent++
-		if exponent > 9 {
-			return 0, false
+		if value == 10 {
+			value = 1
+			exponent++
 		}
 	}
 	if value <= 0 || value > 9 {
@@ -728,7 +734,12 @@ func parseLOCMeters(field string, allowNegative bool) (int64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	if !allowNegative && meters < 0 {
+	// Check the source range before rounding to centimeters (RFC 1876 §3).
+	if allowNegative {
+		if !(meters >= -100000 && meters <= 42849672.95) {
+			return 0, false
+		}
+	} else if !(meters >= 0 && meters <= 90000000) {
 		return 0, false
 	}
 	return roundFloatToInt64(meters * 100), true
@@ -910,6 +921,12 @@ func parseNAPTRRData(rdata string) RData {
 }
 
 func parseQuotedRDataFields(line string) ([]string, bool) {
+	return scanRDataFields(line, false)
+}
+
+// Both HINFO fields are character-strings. Other formats can have
+// unquoted name fields whose backslashes must survive this scan.
+func scanRDataFields(line string, escapeUnquoted bool) ([]string, bool) {
 	var fields []string
 	var current strings.Builder
 	inQuotes := false
@@ -922,7 +939,7 @@ func parseQuotedRDataFields(line string) ([]string, bool) {
 	// ASCII, so octet-wise scanning keeps valid UTF-8 intact.
 	for i := 0; i < len(line); i++ {
 		r := line[i]
-		if inQuotes && escaped {
+		if escaped {
 			escaped = false
 			// F107: RFC 1035 §5.1 \DDD is the octet with decimal value DDD.
 			// Other \X escapes (and an out-of-range \DDD) keep X literally.
@@ -938,13 +955,12 @@ func parseQuotedRDataFields(line string) ([]string, bool) {
 		}
 		switch r {
 		case '\\':
-			if inQuotes {
+			if inQuotes || escapeUnquoted {
 				escaped = true
-				fieldStarted = true
 			} else {
 				current.WriteByte(r)
-				fieldStarted = true
 			}
+			fieldStarted = true
 		case '"':
 			if inQuotes {
 				fields = append(fields, current.String())
@@ -959,7 +975,7 @@ func parseQuotedRDataFields(line string) ([]string, bool) {
 				inQuotes = true
 				fieldStarted = true
 			}
-		case ' ', '\t':
+		case ' ', '\t', '\n', '\r':
 			if inQuotes {
 				current.WriteByte(r)
 				fieldStarted = true

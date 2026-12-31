@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Changing a record to the value of another one in the same set stored that record twice.** The change is refused now, as it already was for a changed name.
+- **A new zone could get name servers or a contact address that are not valid domain names**, and the same name server twice. Invalid names are refused, and duplicates are left out.
+- **HINFO records without quotes** were refused if a space was escaped (`a\ b`).
+- **LOC records**: sizes and precisions are rounded once instead of digit by digit (`1.45m` became `2m`), and altitudes and sizes just outside the permitted range are refused.
+- **Go, Python and TypeScript SDKs**: a response in an unexpected form gives an error instead of empty or zero values, and invalid base URLs, headers and timeouts are reported before a request is sent.
+
 ## [1.6.6] — 2026-12-30
 
 Fixes for zone files, the configuration parser, `dnsctl`, the dashboard and the SDKs. Version 1.6.5 was not published on its own: this release contains all of its changes as well.
