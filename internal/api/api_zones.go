@@ -230,6 +230,10 @@ func (s *Server) handleCreateZone(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, "Zone name is required")
 		return
 	}
+	if err := zone.ValidateRecordData(strings.TrimSuffix(req.Name, ".")+".", ""); err != nil {
+		s.writeError(w, http.StatusBadRequest, "Invalid zone name: "+err.Error())
+		return
+	}
 	if len(req.Nameservers) == 0 {
 		s.writeError(w, http.StatusBadRequest, "At least one nameserver is required")
 		return
@@ -407,6 +411,10 @@ func (s *Server) handleAddRecord(w http.ResponseWriter, r *http.Request, zoneNam
 	req.Type = strings.ToUpper(strings.TrimSpace(req.Type))
 	req.Data = zone.QualifyRDataNames(req.Type, req.Data, zoneName)
 	if err := validateRecordRoundTrip(req.Type, req.Data); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := zone.ValidateRecordOwner(req.Name, zoneName); err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

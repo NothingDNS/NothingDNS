@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A record or zone with an invalid name kept the server from starting again**, for example the record `-foo` or `a..b`, or the zone `-z.test`. The API, and Dynamic DNS for records, accepted such names although they are never served, and with `zone_dir` or a zone file the next start failed at that line. A record named `$ttl` changed the default TTL of the zone instead. These names are refused now, as is Dynamic DNS data that cannot be served. **If a start already fails for this reason, remove the line named in the error message from the zone file.**
+- **Some records had another value after a restart**, if they were added through the API with `;`, parentheses or only partly with quotes, and the zone is kept in a file: `CAA 0 issue ca.example;x=1` lost everything from the semicolon on. Records are now written so that they are read back unchanged. **Records already cut off have to be entered again.**
+- **A stored secondary zone or cluster snapshot with a name such as `$x` could not be loaded.** Only that record is left out now.
+
 ## [1.6.7] — 2026-12-31
 
 Fixes for editing zones and records and for the Go, Python and TypeScript SDKs, and a security update of the libraries used for tracing. Servers with `tracing.enabled: true` should be upgraded.

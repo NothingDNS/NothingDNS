@@ -446,6 +446,9 @@ func (m *Manager) CreateZone(origin string, defaultTTL uint32, soa *SOARecord, n
 	if origin == "" || origin == "." {
 		return fmt.Errorf("invalid zone origin")
 	}
+	if err := ValidateRecordOwner(origin, origin); err != nil {
+		return fmt.Errorf("invalid zone name: %w", err)
+	}
 
 	if reservedZoneNames[origin] {
 		return fmt.Errorf("zone origin %q is reserved and cannot be created", origin)
@@ -709,6 +712,11 @@ func (m *Manager) AddRecord(zoneName string, record Record) error {
 	if !nameInZone(record.Name, z.Origin) {
 		z.Unlock()
 		return fmt.Errorf("record owner %s is outside zone %s", record.Name, z.Origin)
+	}
+	// The limit of 255 octets applies to the whole name.
+	if err := ValidateRecordData(record.Name, ""); err != nil {
+		z.Unlock()
+		return err
 	}
 	// Callers pre-check for a duplicate, but only here, under the zone lock, is
 	// the check atomic: a replayed gossip add or a racing API request would

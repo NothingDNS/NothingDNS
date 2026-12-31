@@ -807,6 +807,13 @@ func ApplyUpdate(z *zone.Zone, update *UpdateRequest) error {
 			if err := zone.ValidateRecordData(owner, op.RData); err != nil {
 				return err
 			}
+			// Data whose text form does not read back (a CNAME to a name
+			// with a character that text names cannot hold) would never be
+			// served, and the zone file with it would keep the server from
+			// starting. The SOA is checked below.
+			if typeName := protocol.TypeString(op.Type); op.Type != protocol.TypeSOA && protocol.ParseRDataText(typeName, op.RData) == nil {
+				return fmt.Errorf("ddns: unsupported %s data for %s", typeName, owner)
+			}
 			// applyAddToZone rejects an apex SOA it cannot parse. A wire SOA
 			// whose names carry characters the text form cannot round-trip
 			// (a space in a label) reaches that point after earlier

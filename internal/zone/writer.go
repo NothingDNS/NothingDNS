@@ -126,6 +126,10 @@ func WriteZone(z *Zone) (string, error) {
 // single-line presentation-format record, and writing them into the text zone
 // file (see formatRDataForZone) would inject additional, attacker-controlled
 // zone-file lines. Enforced at every untrusted write path (API, DDNS).
+//
+// An owner that protocol.ParseName refuses (`-foo`, `a..b`, `$x`) is rejected
+// as well: such a record is never served, and the parser refuses the zone file
+// that holds it, so the server did not start again.
 func ValidateRecordData(name, rdata string) error {
 	// Zone-file-hostile characters in the name: the owner is written into
 	// the zone file unquoted, so a semicolon, whitespace, quote, or
@@ -136,10 +140,23 @@ func ValidateRecordData(name, rdata string) error {
 	if i := strings.IndexAny(name, nameHostile+"\n\r\x00"); i >= 0 {
 		return fmt.Errorf("record name contains a character that breaks the zone-file format (semicolon, space, quote, or parenthesis)")
 	}
+	if name != "" && name != "@" {
+		parsed, err := protocol.ParseName(name)
+		if err != nil {
+			return fmt.Errorf("invalid record name %q: %w", name, err)
+		}
+		parsed.Release()
+	}
 	if i := strings.IndexAny(rdata, "\n\r\x00"); i >= 0 {
 		return fmt.Errorf("record data contains a control character (\\n/\\r/NUL) that could inject a zone-file line")
 	}
 	return nil
+}
+
+// ValidateRecordOwner checks a new record's owner name, relative to origin or
+// absolute, as ValidateRecordData does.
+func ValidateRecordOwner(name, origin string) error {
+	return ValidateRecordData(qualifyName(name, normalizeZoneName(origin)), "")
 }
 
 // stripZoneControlChars is a defense-in-depth safety net at the serialization
@@ -152,7 +169,46 @@ func stripZoneControlChars(s string) string {
 	return strings.NewReplacer("\n", "", "\r", "", "\x00", "").Replace(s)
 }
 
+// formatRDataForZone returns the RDATA text to write for r. Records from the
+// API or an UPDATE hold text that never went through the zone-file parser,
+// which reads some of it differently (`;` and parentheses outside quotes,
+// partly quoted TXT), so text with such characters is read back and, if the
+// record would change, replaced by its canonical form.
 func formatRDataForZone(r Record) string {
+	text := plainRDataForZone(r)
+	if !strings.ContainsAny(r.RData, ";()\"\\") && strings.TrimSpace(r.RData) == r.RData {
+		return text
+	}
+	served := protocol.ParseRDataText(r.Type, r.RData)
+	if served == nil || readsBackAs(served, r.Type, text) {
+		return text
+	}
+	if canonical := stripZoneControlChars(served.String()); readsBackAs(served, r.Type, canonical) {
+		return canonical
+	}
+	wire := make([]byte, served.Len())
+	n, err := served.Pack(wire, 0)
+	if err != nil {
+		return text
+	}
+	return fmt.Sprintf("\\# %d %X", n, wire[:n]) // RFC 3597 §5
+}
+
+// readsBackAs reports whether a zone file with text as the RDATA of a record
+// of type rtype gives want.
+func readsBackAs(want protocol.RData, rtype, text string) bool {
+	z, err := ParseFile("record", strings.NewReader("$ORIGIN validate.invalid.\n@ 0 IN "+rtype+" "+text+"\n"))
+	if err != nil {
+		return false
+	}
+	recs := z.Records["validate.invalid."]
+	if len(recs) != 1 {
+		return false
+	}
+	return sameWireData(want, protocol.ParseRDataText(rtype, recs[0].RData))
+}
+
+func plainRDataForZone(r Record) string {
 	switch strings.ToUpper(r.Type) {
 	case "TXT", "SPF", "DKIM":
 		data := stripZoneControlChars(r.RData)

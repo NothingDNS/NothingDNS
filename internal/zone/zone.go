@@ -469,7 +469,9 @@ func (p *parser) parse() (*Zone, error) {
 		}
 
 		// Handle control entries ($ORIGIN, $TTL, $INCLUDE)
-		if strings.HasPrefix(line, "$") {
+		// Stored text has only the two directives WriteZone emits; any other
+		// line with a "$" is a record that an earlier release accepted.
+		if strings.HasPrefix(line, "$") && (!p.lenient || strings.HasPrefix(line, "$ORIGIN ") || strings.HasPrefix(line, "$TTL ")) {
 			if err := p.handleControl(stripZoneComment(line)); err != nil {
 				return nil, fmt.Errorf("%s:%d: %w", p.filename, p.lineNum, err)
 			}
