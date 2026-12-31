@@ -328,7 +328,7 @@ func New(config Config) *Cache {
 
 	perShard := perShardCapacity(config.Capacity)
 	for i := range c.shards {
-		c.shards[i].entries = make(map[string]*Entry, perShard)
+		c.shards[i].entries = newShardEntries(perShard)
 		c.shards[i].capacity = perShard
 	}
 	return c
@@ -338,11 +338,17 @@ func New(config Config) *Cache {
 // local capacities are an eviction-distribution aid; Cache.trimToCapacity
 // enforces the exact configured global bound.
 func perShardCapacity(total int) int {
-	per := (total + numShards - 1) / numShards
-	if per < 1 {
-		per = 1
+	per := total / numShards
+	if total%numShards > 0 {
+		per++
 	}
-	return per
+	return max(per, 1)
+}
+
+// newShardEntries makes the map of a shard. The capacity is only a limit: the
+// map reserves room for a small part of a large one and grows with its entries.
+func newShardEntries(capacity int) map[string]*Entry {
+	return make(map[string]*Entry, min(capacity, 1024))
 }
 
 // keyNameHashSeed seeds the per-process maphash used by MakeKey for
@@ -1054,7 +1060,7 @@ func (c *Cache) Clear() {
 			e.next = nil
 			e = next
 		}
-		s.entries = make(map[string]*Entry, s.capacity)
+		s.entries = newShardEntries(s.capacity)
 		s.lruFront = nil
 		s.lruBack = nil
 		s.mu.Unlock()

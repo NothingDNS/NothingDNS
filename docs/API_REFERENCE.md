@@ -1325,7 +1325,7 @@ restart.
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `pattern` | string | yes | Domain; lowercased and stored without the trailing dot (`bad.example.` and `bad.example` are the same rule). Wildcards such as `*.example.com` follow RPZ file syntax. |
-| `action` | string | no | `NXDOMAIN`, `NODATA`, `CNAME`, `OVERRIDE`, `DROP`, `PASSTHROUGH`, `TCPONLY` (case-insensitive). **Missing or unknown values become `NXDOMAIN`.** |
+| `action` | string | no | `NXDOMAIN`, `NODATA`, `CNAME`, `OVERRIDE`, `DROP`, `PASSTHROUGH`, `TCPONLY` (case-insensitive). The names used in policy files (`passthru`, `tcp-only`, with or without `rpz-`) are accepted as well. **Missing or unknown values become `NXDOMAIN`.** |
 | `override_data` | string | for `CNAME`/`OVERRIDE` | `CNAME`: a non-root domain name; `OVERRIDE`: an IPv4 or IPv6 address. Required for those two actions (`400` otherwise); ignored for the others. |
 
 ```bash

@@ -1480,7 +1480,9 @@ func triggerToString(t rpz.TriggerType) string {
 
 // parseAction converts a string to a PolicyAction.
 func parseAction(s string) rpz.PolicyAction {
-	switch strings.ToUpper(s) {
+	// Policy files write these as "rpz-passthru." or "passthru".
+	name := strings.TrimSuffix(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "RPZ-"), ".")
+	switch name {
 	case "NXDOMAIN":
 		return rpz.ActionNXDOMAIN
 	case "NODATA":
@@ -1491,9 +1493,9 @@ func parseAction(s string) rpz.PolicyAction {
 		return rpz.ActionOverride
 	case "DROP":
 		return rpz.ActionDrop
-	case "PASSTHROUGH":
+	case "PASSTHROUGH", "PASSTHRU":
 		return rpz.ActionPassThrough
-	case "TCPONLY":
+	case "TCPONLY", "TCP-ONLY":
 		return rpz.ActionTCPOnly
 	default:
 		return rpz.ActionNXDOMAIN

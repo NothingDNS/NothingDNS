@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A very large `cache.size` kept the server from starting**: room for all entries was reserved at start, although the value is only a limit, so a mistyped number in the dashboard or the configuration used up the memory. The cache now grows with its entries.
+- **RPZ rules added through the API with the action `passthru` or `tcp-only` blocked the name.** These names from policy files were taken for `NXDOMAIN`; now they have the same meaning as in a file.
+
 ### Changed
 
 - **Encrypted cluster snapshots need less memory at start**: the file is read in one piece of its own size. One that exceeds the limit of 1 GiB is refused without being read.
