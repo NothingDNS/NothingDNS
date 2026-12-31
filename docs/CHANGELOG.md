@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.8] — 2026-12-31
+
+A record or zone with an invalid name could keep the server from starting again. Upgrading is recommended for everyone who edits zones through the API, the dashboard or Dynamic DNS and keeps them in files.
+
 ### Fixed
 
 - **A record or zone with an invalid name kept the server from starting again**, for example the record `-foo` or `a..b`, or the zone `-z.test`. The API, and Dynamic DNS for records, accepted such names although they are never served, and with `zone_dir` or a zone file the next start failed at that line. A record named `$ttl` changed the default TTL of the zone instead. These names are refused now, as is Dynamic DNS data that cannot be served. **If a start already fails for this reason, remove the line named in the error message from the zone file.**
