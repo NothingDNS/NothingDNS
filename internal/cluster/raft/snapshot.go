@@ -436,10 +436,20 @@ func (s *Snapshotter) readEncryptedSnapshot(r io.Reader) (*Snapshot, error) {
 	// plus generous headroom for the GCM tag, membership list, and
 	// other fixed-width fields.
 	const maxEncryptedSnapshotBody = maxSnapshotDataBytes + 1024*1024 // +1 MiB headroom
-	ct, err := io.ReadAll(io.LimitReader(r, maxEncryptedSnapshotBody+1))
-	if err != nil {
+	var body bytes.Buffer
+	// The size of a file is known: refuse one that is too large before reading
+	// it, and read any other without growing the buffer step by step, which
+	// took a multiple of the snapshot's size in memory.
+	if left, ok := fileBytesLeft(r); ok {
+		if left > maxEncryptedSnapshotBody {
+			return nil, fmt.Errorf("snapshot: encrypted body %d exceeds max %d", left, maxEncryptedSnapshotBody)
+		}
+		body.Grow(int(left) + bytes.MinRead)
+	}
+	if _, err := body.ReadFrom(io.LimitReader(r, maxEncryptedSnapshotBody+1)); err != nil {
 		return nil, fmt.Errorf("read ciphertext: %w", err)
 	}
+	ct := body.Bytes()
 	if int64(len(ct)) > maxEncryptedSnapshotBody {
 		return nil, fmt.Errorf("snapshot: encrypted body %d exceeds max %d", len(ct), maxEncryptedSnapshotBody)
 	}
@@ -453,6 +463,24 @@ func (s *Snapshotter) readEncryptedSnapshot(r io.Reader) (*Snapshot, error) {
 		return nil, fmt.Errorf("aead decrypt: %w", err)
 	}
 	return s.readPlainSnapshot(bytes.NewReader(pt))
+}
+
+// fileBytesLeft returns how many bytes follow the current position of r if it
+// is a regular file.
+func fileBytesLeft(r io.Reader) (int64, bool) {
+	f, ok := r.(*os.File)
+	if !ok {
+		return 0, false
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, false
+	}
+	pos, err := f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, false
+	}
+	return max(info.Size()-pos, 0), true
 }
 
 func newSnapshotGCM(key []byte) (cipher.AEAD, error) {

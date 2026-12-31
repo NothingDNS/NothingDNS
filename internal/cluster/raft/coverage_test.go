@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -2222,24 +2223,37 @@ func contains(s, sub string) bool {
 // 0xE0 and OOM startup before gcm.Open ran. The fix wraps the read
 // in io.LimitReader + a post-read sanity check.
 func TestReadEncryptedSnapshot_RejectsOversizedBody(t *testing.T) {
-	aead := make([]byte, 32)
-	snap := &Snapshotter{aeadKey: aead}
-
-	var buf bytes.Buffer
-	verBytes := make([]byte, 2)
-	binary.BigEndian.PutUint16(verBytes, encryptedSnapshotVersion)
-	buf.Write(verBytes)
-	buf.Write(make([]byte, snapAeadNonceLen))
-	// (1 GiB + 1 MiB headroom + 1) bytes — over cap.
-	body := make([]byte, (1<<30)+(1<<20)+1)
-	buf.Write(body)
-
-	_, err := snap.readEncryptedSnapshot(&buf)
-	if err == nil {
-		t.Fatal("expected error for oversized encrypted snapshot body, got nil")
+	snap, err := NewSnapshotterEncrypted(t.TempDir(), make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !contains(err.Error(), "exceeds max") {
-		t.Errorf("error %q should mention 'exceeds max'", err)
+	f, err := os.Create(filepath.Join(snap.snapshotsDir, snapFilename(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := binary.BigEndian.AppendUint16([]byte{encryptedSnapshotMagic}, encryptedSnapshotVersion)
+	if _, err := f.Write(append(header, make([]byte, snapAeadNonceLen)...)); err != nil {
+		t.Fatal(err)
+	}
+	// (1 GiB + 1 MiB headroom + 1) bytes, over the cap. The file is sparse and
+	// must be refused by its size: a test that held such a body in memory, and
+	// the reader that read it, took 3 GiB.
+	if err := f.Truncate(int64(len(header)) + snapAeadNonceLen + (1 << 30) + (1 << 20) + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = snap.Load()
+	runtime.ReadMemStats(&after)
+	if err == nil || !contains(err.Error(), "exceeds max") {
+		t.Fatalf("Load = %v, want an error that mentions 'exceeds max'", err)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 64<<20 {
+		t.Errorf("Load allocated %d MiB for a file it refuses", n>>20)
 	}
 }
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Encrypted cluster snapshots need less memory at start**: the file is read in one piece of its own size. One that exceeds the limit of 1 GiB is refused without being read.
+
 ## [1.6.8] — 2026-12-31
 
 A record or zone with an invalid name could keep the server from starting again. Upgrading is recommended for everyone who edits zones through the API, the dashboard or Dynamic DNS and keeps them in files.
