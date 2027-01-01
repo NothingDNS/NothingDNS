@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.9] — 2027-01-01
+
+Secondaries get changes of large zones faster, and BIND secondaries with many zones no longer have transfers refused. Upgrading is recommended for servers with BIND secondaries.
+
 ### Fixed
 
 - **BIND secondaries with many zones had transfers refused**: BIND keeps the connection of a transfer open for about 5 seconds, and the server closed every new one once an address had 64 (DNS over TLS: 100), although the others were idle. The connection that has been idle the longest is closed instead now.
