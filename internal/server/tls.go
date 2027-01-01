@@ -252,6 +252,7 @@ type TLSServer struct {
 	connSem     chan struct{}
 	ipConnMu    sync.Mutex
 	ipConnCount map[string]int
+	idle        idleConns
 
 	// dsoHandler, when non-nil, receives DSO (RFC 8490, opcode 6) messages
 	// instead of the regular handler. Set before Serve; not safe to change
@@ -353,7 +354,7 @@ func (s *TLSServer) Serve() error {
 		// the global pool.
 		ip := getIP(conn.RemoteAddr())
 		s.ipConnMu.Lock()
-		if s.ipConnCount[ip] >= TLSMaxConnectionsPerIP {
+		if s.ipConnCount[ip] >= TLSMaxConnectionsPerIP && !s.idle.closeOldest(ip) {
 			s.ipConnMu.Unlock()
 			conn.Close()
 			<-s.connSem
@@ -398,6 +399,7 @@ func (s *TLSServer) handleConnection(conn net.Conn) {
 	pipeSem := make(chan struct{}, TLSMaxPipelineQueries)
 	defer func() {
 		wg.Wait()
+		s.idle.remove(conn)
 		if s.dsoHandler != nil {
 			s.dsoHandler.ConnClosed(conn)
 		}
@@ -436,10 +438,12 @@ func (s *TLSServer) handleConnection(conn net.Conn) {
 		if !ok {
 			return
 		}
+		s.idle.begin(tlsConn, msg)
 		// DSO messages change the state of the connection, so they are
 		// handled in the order they arrive.
 		if len(msg) > 2 && msg[2]>>3&0x0F == protocol.OpcodeDSO {
 			s.processMessage(tlsConn, msg, &writeMu)
+			s.idle.end(tlsConn)
 			continue
 		}
 		pipeSem <- struct{}{}
@@ -447,6 +451,7 @@ func (s *TLSServer) handleConnection(conn net.Conn) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-pipeSem }()
+			defer s.idle.end(tlsConn)
 			s.processMessage(tlsConn, msg, &writeMu)
 		}()
 	}

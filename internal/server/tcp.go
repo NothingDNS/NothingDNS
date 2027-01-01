@@ -34,8 +34,9 @@ const (
 	TCPMaxConnections = 1000
 
 	// TCPMaxConnectionsPerIP is the maximum number of concurrent TCP connections per source IP.
-	// Kept above typical dig/browser concurrency and shared-NAT fan-in; exceeding this
-	// closes the accepted socket immediately, which clients often report as a timeout.
+	// Kept above typical dig/browser concurrency and shared-NAT fan-in. A further
+	// connection closes the address's longest idle one; without an idle one it is closed
+	// itself at once, which clients often report as a timeout.
 	TCPMaxConnectionsPerIP = 64
 
 	// TCPMaxPipelineQueries is the maximum number of concurrent in-flight queries per TCP connection.
@@ -69,6 +70,7 @@ type TCPServer struct {
 	connSem     chan struct{}
 	ipConnCount map[string]int
 	ipConnMu    sync.Mutex
+	idle        idleConns
 
 	// Buffer pool for zero-alloc response path
 	responsePool sync.Pool
@@ -190,7 +192,7 @@ func (s *TCPServer) Serve() error {
 		// Check per-IP connection limit
 		ip := getIP(conn.RemoteAddr())
 		s.ipConnMu.Lock()
-		if s.ipConnCount[ip] >= TCPMaxConnectionsPerIP {
+		if s.ipConnCount[ip] >= TCPMaxConnectionsPerIP && !s.idle.closeOldest(ip) {
 			s.ipConnMu.Unlock()
 			conn.Close()
 			<-s.connSem
@@ -262,6 +264,7 @@ func (s *TCPServer) handleConnection(conn net.Conn) {
 
 	defer func() {
 		wg.Wait()
+		s.idle.remove(conn)
 		if s.dsoHandler != nil {
 			s.dsoHandler.ConnClosed(conn)
 		}
@@ -306,12 +309,14 @@ func (s *TCPServer) handleConnection(conn net.Conn) {
 
 		// Acquire pipeline semaphore slot
 		pipeSem <- struct{}{}
+		s.idle.begin(conn, msgBuf)
 
 		// Process the message concurrently
 		wg.Add(1)
 		go func(data []byte) {
 			defer wg.Done()
 			defer func() { <-pipeSem }()
+			defer s.idle.end(conn)
 			s.handleMessage(conn, data, &writeMu)
 		}(msgBuf)
 	}

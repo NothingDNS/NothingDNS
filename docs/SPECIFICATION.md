@@ -1477,7 +1477,8 @@ monitoring threshold, lower than the goals here.
   A CPU profile of the single-listener case (taken before the dashboard JSON fix, which was about 7% of it) showed the server about 15%
   idle-scheduling and 27% in `sendmsg`/`recvmsg` syscalls, using about 2.9 of 12
   cores; the DNS logic is not the bottleneck
-- TCP and DoT: a goroutine per connection, with per-IP connection caps
+- TCP and DoT: a goroutine per connection, with per-IP connection caps (64 and 100); at the cap, the longest idle connection
+  of the address is closed to make room
 - Connection pooling for upstream TCP
 - EDNS buffer size negotiation to minimise TCP fallback
 
