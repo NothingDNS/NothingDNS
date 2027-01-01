@@ -657,7 +657,12 @@ func (h *integratedHandler) handleDNAMERecord(z *zone.Zone, view map[string]*zon
 
 	// Resolve the synthesized CNAME target. F517/F518: by its own zone,
 	// signed, with a denial proof when negative. That zone need not be z (F965).
-	tgt := h.resolveChainTarget(w, r, view, synthCNAMETarget, qtype, wantsDNSSEC)
+	// A query for the CNAME itself is answered by the synthesized one: what the
+	// target is, or that it does not exist, is not part of the answer (F1312).
+	var tgt cnameTarget
+	if qtype != protocol.TypeCNAME {
+		tgt = h.resolveChainTarget(w, r, view, synthCNAMETarget, qtype, wantsDNSSEC)
+	}
 
 	// Build the response
 	resp := &protocol.Message{

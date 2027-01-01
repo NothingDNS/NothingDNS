@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A query for the CNAME record of a name below a DNAME was answered with NXDOMAIN** if the target of the DNAME has no such name, although the answer contains the CNAME. It is NOERROR now, as from BIND.
+
 ## [1.6.9] — 2027-01-01
 
 Secondaries get changes of large zones faster, and BIND secondaries with many zones no longer have transfers refused. Upgrading is recommended for servers with BIND secondaries.
