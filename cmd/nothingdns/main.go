@@ -972,6 +972,13 @@ func runWithContext(ctx context.Context, cfg *config.Config) error {
 			handler.RebuildZoneTree()
 		})
 	}
+	// Journal record edits for IXFR. It costs a disk write per edit, which
+	// pays off for large zones, and only with a client that may transfer.
+	if len(cfg.Transfer.AllowList) > 0 {
+		zoneManagerInstance.SetEditHook(editJournalMinNames, func(zoneName string, edit zone.RecordEdit) {
+			handler.recordZoneChange(zoneName, edit.OldSerial, edit.NewSerial, edit.Added, edit.Removed)
+		})
+	}
 	// The cluster started above, so a boot-time Raft snapshot restore (and
 	// any log entries applied since) mutated the zone manager before this
 	// hook existed; rebuild once so routing reflects them (F399). This also

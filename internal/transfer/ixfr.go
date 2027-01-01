@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -123,14 +124,38 @@ func (s *IXFRServer) RecordChange(zoneName string, oldSerial, newSerial uint32, 
 	// Held until the entry is stored, so DropStaleJournals cannot run between.
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
+	// After a start the earlier entries are on disk only. Without them, the
+	// first change would leave a journal of one entry in memory.
+	var stored []*IXFRJournalEntry
+	s.journalsMu.RLock()
+	known := len(s.journals[zoneName]) > 0
+	s.journalsMu.RUnlock()
+	if !known && s.journalStore != nil {
+		var err error
+		if stored, err = s.journalStore.LoadEntries(zoneName); err != nil {
+			util.Warnf("ixfr: failed to load journal from store: %v", err)
+		}
+	}
 	s.journalsMu.Lock()
 	if s.journals == nil {
 		s.journals = make(map[string][]*IXFRJournalEntry)
 	}
+	if len(s.journals[zoneName]) == 0 && len(stored) > 0 {
+		s.journals[zoneName] = stored
+	}
 	if s.maxJournalSize <= 0 {
 		s.maxJournalSize = 100
 	}
-	s.journals[zoneName] = append(s.journals[zoneName], entry)
+	// Dynamic updates are journaled from a queue and API edits at once, so an
+	// entry can come after that of a later change. Keep them in serial order,
+	// else the journal has a gap there for good.
+	journal := s.journals[zoneName]
+	at := len(journal)
+	for at > 0 && journal[at-1] != nil && serialIsNewer(journal[at-1].Serial, newSerial) {
+		at--
+	}
+	// A copy: a transfer may be reading the old slice.
+	s.journals[zoneName] = slices.Concat(journal[:at], []*IXFRJournalEntry{entry}, journal[at:])
 
 	// Trim journal if too large
 	if len(s.journals[zoneName]) > s.maxJournalSize {
@@ -140,7 +165,11 @@ func (s *IXFRServer) RecordChange(zoneName string, oldSerial, newSerial uint32, 
 	if s.journalEnds == nil {
 		s.journalEnds = make(map[string]*uint32)
 	}
-	s.journalEnds[zoneName] = &newSerial
+	// Entries of concurrent changes can arrive in another order; the journal
+	// reaches as far as the newest one.
+	if end := s.journalEnds[zoneName]; end == nil || serialIsNewer(newSerial, *end) {
+		s.journalEnds[zoneName] = &newSerial
+	}
 
 	// Persist to journal store if configured
 	if s.journalStore != nil {
@@ -512,8 +541,9 @@ func (s *IXFRServer) generateIncrementalIXFR(z *zone.Zone, clientSerial uint32) 
 // secondary at the current serial with a different zone, and only a full zone
 // is a correct answer (RFC 1995 §4). The caller holds z's read lock.
 //
-// Only Dynamic DNS updates are journaled, so an API record edit or a zone-file
-// reload leaves a gap, and old entries are trimmed. The entries must therefore
+// Only Dynamic DNS updates and record edits through the API are journaled, so
+// a change of the SOA fields or a zone-file reload leaves a gap, and old
+// entries are trimmed. The entries must therefore
 // start at the client's serial, each continue where the one before it ended
 // (F945), and end at the serial the response announces (F225).
 func journalCovers(journal []*IXFRJournalEntry, startIdx int, clientSerial uint32, z *zone.Zone) error {

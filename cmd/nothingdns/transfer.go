@@ -1203,6 +1203,10 @@ func (h *integratedHandler) processUpdateEventsFrom(updateChan <-chan *transfer.
 	}
 }
 
+// editJournalMinNames is the number of owner names from which on the record
+// edits of a zone are journaled. A smaller zone is sent in full as cheaply.
+const editJournalMinNames = 1000
+
 // recordZoneChange records a zone modification to the IXFR journal.
 // This should be called whenever a zone is modified via dynamic updates.
 func (h *integratedHandler) recordZoneChange(zoneName string, oldSerial, newSerial uint32, added, deleted []zone.RecordChange) {

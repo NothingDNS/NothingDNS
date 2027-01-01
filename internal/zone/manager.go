@@ -128,6 +128,10 @@ type Manager struct {
 	// back to its file and its KV copy is flagged FileBacked, so it is never
 	// restored once the file is removed from the config.
 	mutationHook func(zoneName string, deleted bool)
+
+	// editHook is read under a zone's lock, so it must not need mu. See
+	// SetEditHook.
+	editHook atomic.Pointer[editHook]
 }
 
 // Logger interface for logging errors.
@@ -727,13 +731,16 @@ func (m *Manager) AddRecord(zoneName string, record Record) error {
 			return fmt.Errorf("%w: %s %s %s", ErrRecordExists, record.Name, record.Type, record.RData)
 		}
 	}
+	edit := m.startEdit(z, record.Name)
 	setRRsetTTL(z.Records[record.Name], record.Type, record.TTL)
 	z.Records[record.Name] = append(z.Records[record.Name], record)
 	if strings.EqualFold(record.Type, "NS") {
 		syncNSOwner(z, record.Name)
 	}
 	m.bumpSerial(z)
+	edit.finish(z)
 	z.Unlock()
+	edit.report(zoneName)
 
 	m.writeBackZoneFile(zoneName, z)
 
@@ -806,6 +813,7 @@ func (m *Manager) DeleteRecord(zoneName, name, rtype string) error {
 		return fmt.Errorf("no %s record found for %s", rtype, name)
 	}
 
+	edit := m.startEdit(z, name)
 	if len(filtered) == 0 {
 		delete(z.Records, name)
 	} else {
@@ -816,7 +824,9 @@ func (m *Manager) DeleteRecord(zoneName, name, rtype string) error {
 		syncNSOwner(z, name)
 	}
 	m.bumpSerial(z)
+	edit.finish(z)
 	z.Unlock()
+	edit.report(zoneName)
 
 	m.writeBackZoneFile(zoneName, z)
 
@@ -871,6 +881,7 @@ func (m *Manager) DeleteRecordData(zoneName, name, rtype, rdata string) error {
 		return fmt.Errorf("record not found: %s %s %s", name, rtype, rdata)
 	}
 
+	edit := m.startEdit(z, name)
 	if len(filtered) == 0 {
 		delete(z.Records, name)
 	} else {
@@ -881,7 +892,9 @@ func (m *Manager) DeleteRecordData(zoneName, name, rtype, rdata string) error {
 		syncNSOwner(z, name)
 	}
 	m.bumpSerial(z)
+	edit.finish(z)
 	z.Unlock()
+	edit.report(zoneName)
 
 	m.writeBackZoneFile(zoneName, z)
 
@@ -990,6 +1003,7 @@ func (m *Manager) UpdateRecord(zoneName string, name, rtype, oldData string, new
 			return fmt.Errorf("%w: %s %s %s", ErrRecordExists, newRecord.Name, newRecord.Type, newRecord.RData)
 		}
 	}
+	edit := m.startEdit(z, name, newRecord.Name)
 	if newRecord.Name == name {
 		records[matchIndex] = newRecord
 		// The updated TTL applies to the whole RRset (see setRRsetTTL).
@@ -1019,7 +1033,9 @@ func (m *Manager) UpdateRecord(zoneName string, name, rtype, oldData string, new
 		syncNSOwner(z, newRecord.Name)
 	}
 	m.bumpSerial(z)
+	edit.finish(z)
 	z.Unlock()
+	edit.report(zoneName)
 
 	m.writeBackZoneFile(zoneName, z)
 

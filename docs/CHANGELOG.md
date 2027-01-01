@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Record edits through the API and the dashboard reach secondaries as an incremental transfer (IXFR)** in zones of at least 1000 names. Until now only Dynamic DNS did, and every other edit made the secondary fetch the whole zone. Changes of the SOA fields and reloaded zone files still cause a full transfer.
 - **Encrypted cluster snapshots need less memory at start**: the file is read in one piece of its own size. One that exceeds the limit of 1 GiB is refused without being read.
 
 ## [1.6.8] — 2026-12-31

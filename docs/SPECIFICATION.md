@@ -549,9 +549,11 @@ the data:
 ### 7.2 IXFR (RFC 1995)
 - Incremental zone transfer
 - Difference sequences (old SOA → changes → new SOA)
-- Journal-based (Dynamic DNS updates create journal entries)
-- Fallback to AXFR if journal insufficient: changes made any other way (API edit,
-  zone-file reload) are not journaled, so a client whose version lies before one
+- Journal-based (Dynamic DNS updates and record edits through the API or the
+  dashboard create journal entries, the latter only with a `transfer.allow_list` and for
+  zones of at least 1000 names)
+- Fallback to AXFR if journal insufficient: changes made any other way (SOA
+  fields, zone-file reload) are not journaled, so a client whose version lies before one
   of them gets the full zone, as does any client of a zone with a ZONEMD record
 
 ### 7.2a Transfers of signed zones
@@ -654,7 +656,7 @@ the data:
   client's (§10.3)
 
 ### 8.2 Journal
-- Journal of the changes made by dynamic updates (§7.2)
+- Journal of the changes made by dynamic updates and API record edits (§7.2)
 - Used for IXFR generation; a request the journal cannot cover is answered with
   a full (AXFR-style) transfer
 - Dropped when the zone's serial goes back (zone deleted and created again,
