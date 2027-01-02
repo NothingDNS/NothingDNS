@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.10] — 2027-01-02
+
+Fixes for servers that resolve names themselves (`resolution.recursive`) and validate DNSSEC. Upgrading is recommended for them.
+
 ### Fixed
 
 - **A query for the CNAME record of a name below a DNAME was answered with NXDOMAIN** if the target of the DNAME has no such name, although the answer contains the CNAME. It is NOERROR now, as from BIND.
