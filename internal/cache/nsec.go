@@ -118,6 +118,9 @@ func (nc *NSECCache) AddFromResponse(resp *protocol.Message, validated bool) {
 
 		// Use the SOA minimum TTL or the NSEC TTL, whichever is smaller
 		ttl := rr.TTL
+		if soa != nil && signedByOtherZone(resp.Authorities, rr.Name, soa.Name) {
+			continue
+		}
 		if soa != nil {
 			if soaData, ok := soa.Data.(*protocol.RDataSOA); ok && soaData != nil {
 				if soaData.Minimum < ttl {
@@ -148,6 +151,30 @@ func (nc *NSECCache) AddFromResponse(resp *protocol.Message, validated bool) {
 		}
 		nc.mu.Unlock()
 	}
+}
+
+// signedByOtherZone reports whether the NSEC at owner is signed, but not by
+// zone. An NXDOMAIN reached through a wildcard alias also carries the alias
+// zone's NSEC records; taken for records of the SOA's zone they would deny
+// names that exist, such as everything below a cut the parent's NSEC sits on
+// (F1315).
+func signedByOtherZone(rrs []*protocol.ResourceRecord, owner, zone *protocol.Name) bool {
+	signed := false
+	for _, rr := range rrs {
+		if rr == nil || rr.Name == nil || rr.Type != protocol.TypeRRSIG {
+			continue
+		}
+		sig, ok := rr.Data.(*protocol.RDataRRSIG)
+		if !ok || sig == nil || sig.SignerName == nil || sig.TypeCovered != protocol.TypeNSEC ||
+			protocol.CompareNames(rr.Name, owner) != 0 {
+			continue
+		}
+		if protocol.CompareNames(sig.SignerName, zone) == 0 {
+			return false
+		}
+		signed = true
+	}
+	return signed
 }
 
 // Lookup checks if the queried name is provably non-existent based on
@@ -202,6 +229,11 @@ func (nc *NSECCache) lookupAt(qname string, qtype uint16, now time.Time) *protoc
 		// Check if qname falls in the range (owner, nextDomain) in canonical order.
 		// NSEC proves: no names exist between owner and nextDomain.
 		if nameInNSECRange(qnameParsed, entry.Owner, entry.NextDomain) {
+			// The next name lies below qname: qname exists as an empty
+			// non-terminal (RFC 4592 §2.2.2) and has no data of any type.
+			if protocol.IsSubdomain(entry.NextDomain, qnameParsed) {
+				return nc.synthesizeNODATA(qname, qtype, entry)
+			}
 			// RFC 8198 §5.3 allows this synthesis only when the resolver can
 			// establish "that a name would not exist without the wildcard
 			// match" (RFC 4035 §5.3.4). A covering NSEC proves nothing about a
@@ -283,8 +315,9 @@ func (nc *NSECCache) wildcardDeniedFor(qname, zone *protocol.Name, covering *nse
 		if !nameWithinZone(ancestor, zone) {
 			return false
 		}
-		if nameInNSECRange(ancestor, covering.Owner, covering.NextDomain) {
-			// Inside the covering range: this ancestor does not exist.
+		if nameInNSECRange(ancestor, covering.Owner, covering.NextDomain) && !protocol.IsSubdomain(covering.NextDomain, ancestor) {
+			// Inside the covering range, and not an empty non-terminal
+			// above the next name: this ancestor does not exist.
 			continue
 		}
 
@@ -345,7 +378,9 @@ func nsecEntryCannotSpeakFor(entry *nsecEntry, qname *protocol.Name, qtype uint1
 	// the zone itself, and is never an ancestor delegation however its bitmap
 	// looks. Only an owner strictly below the zone is a cut.
 	if zone := nsecEntryZone(entry); zone != nil && protocol.CompareNames(entry.Owner, zone) == 0 {
-		return false
+		// The zone's own DS records are in its parent, where this NSEC proves
+		// nothing (RFC 4035 §3.1.4.1, F1317).
+		return atOwner && qtype == protocol.TypeDS
 	}
 	if typeInBitmap(protocol.TypeNS, entry.TypeBitMap) && !typeInBitmap(protocol.TypeSOA, entry.TypeBitMap) {
 		if belowOwner {
