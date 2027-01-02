@@ -198,7 +198,7 @@ func (v *Validator) validateResponseBudget(ctx context.Context, msg *protocol.Me
 			// Bogus-from-chain-build entries. A cached Secure here
 			// would be the bypass.
 			if result == ValidationInsecure {
-				return result, nil
+				return v.insecureStart(ctx, msg, queryName)
 			}
 			// Bogus from chain build (no anchor / chain-walk failure)
 			// is also stable per-zone for the cache window. Per-msg
@@ -224,7 +224,7 @@ func (v *Validator) validateResponseBudget(ctx context.Context, msg *protocol.Me
 		if v.validationCache != nil && qtype != 0 {
 			v.validationCache.Set(queryName, qtype, result)
 		}
-		return result, nil
+		return v.insecureStart(ctx, msg, queryName)
 	}
 
 	// Build validation chain from anchor to query name
@@ -255,13 +255,23 @@ func (v *Validator) validateResponseBudget(ctx context.Context, msg *protocol.Me
 		if v.validationCache != nil && qtype != 0 {
 			v.validationCache.Set(queryName, qtype, result)
 		}
-		return result, nil
+		return v.insecureStart(ctx, msg, queryName)
 	}
 
 	// Chain is fully signed down to the query name's zone. Validate the answer
 	// against THIS message's signatures. Always. Do not cache the per-message
 	// outcome — see comment above.
 	result := v.validateMessage(ctx, msg, queryName, chain)
+	if v.work.exceeded {
+		return ValidationBogus, errWorkBudgetExceeded
+	}
+	return result, nil
+}
+
+// insecureStart returns the result for an answer whose query name is in a
+// proven-unsigned zone.
+func (v *Validator) insecureStart(ctx context.Context, msg *protocol.Message, queryName string) (ValidationResult, error) {
+	result := v.validateInsecureAlias(ctx, msg, queryName)
 	if v.work.exceeded {
 		return ValidationBogus, errWorkBudgetExceeded
 	}
@@ -399,6 +409,13 @@ type chainResult struct {
 	chain    []*chainLink
 	insecure bool
 	err      error
+}
+
+// fetchFailed reports that the chain is unknown because its DNSKEY or DS
+// records could not be fetched, as opposed to proven broken.
+func (r chainResult) fetchFailed() bool {
+	var fetchErr *chainFetchError
+	return errors.As(r.err, &fetchErr)
 }
 
 // chainFor builds (once per message) the validation chain for name.
@@ -915,44 +932,16 @@ func (v *Validator) validateMessage(ctx context.Context, msg *protocol.Message, 
 				}
 			}
 			if !sameDNSName(target, zoneLink.zone) {
-				other := v.chainFor(ctx, target, chains)
-				var fetchErr *chainFetchError
-				switch {
-				case other.err != nil && len(rrsigs) == 0 && errors.As(other.err, &fetchErr) && !inBailiwick(owner, zoneLink.zone):
-					// Could not fetch the delegation data of an out-of-bailiwick
-					// owner: the unsigned RRset stays unauthenticated (no AD), as
-					// before. In-bailiwick owners fall through to Bogus so a
-					// transient failure cannot mask a stripped signature.
+				// Could not fetch the delegation data of an out-of-bailiwick
+				// owner: the unsigned RRset stays unauthenticated (no AD), as
+				// before. In-bailiwick owners are Bogus so a transient failure
+				// cannot mask a stripped signature.
+				lenient := len(rrsigs) == 0 && !inBailiwick(owner, zoneLink.zone)
+				switch v.validateOtherZoneRRSet(ctx, msg, rrSet, rrsigs, target, lenient, chains, noCut, denials) {
+				case ValidationBogus:
+					return ValidationBogus
+				case ValidationInsecure:
 					hasUnvalidated = true
-					continue
-				case other.err != nil:
-					return ValidationBogus
-				case other.insecure:
-					// Proven unsigned zone: the RRset cannot be authenticated,
-					// so the message as a whole is not Secure.
-					hasUnvalidated = true
-					continue
-				case len(rrsigs) == 0:
-					// The owner's zone is signed, yet the RRset carries no
-					// signature: stripped-RRSIG downgrade.
-					return ValidationBogus
-				}
-				otherLink := other.chain[len(other.chain)-1]
-				validated, ok := v.anyRRSIGValidates(rrSet, rrsigs, otherLink.dnsKeys)
-				if !ok || apexTypeBelowSigner(rrSet[0].Type, owner, otherLink.zone) {
-					return ValidationBogus
-				}
-				if !v.noZoneCutBelowSigner(ctx, other.chain, owner, validated.Labels, noCut) {
-					return ValidationBogus
-				}
-				if int(validated.Labels) < rrsigOwnerLabels(rrSet[0].Name) {
-					proven, optOut := v.wildcardExpansionProof(msg, owner, validated.Labels, rrSet[0].Type, other.chain, denials)
-					if !proven {
-						return ValidationBogus
-					}
-					if optOut {
-						hasUnvalidated = true // RFC 5155 §9.2 (F523)
-					}
 				}
 				continue
 			}
@@ -1015,7 +1004,7 @@ func (v *Validator) validateMessage(ctx context.Context, msg *protocol.Message, 
 	// NXDOMAIN/NODATA, else the target RRset was stripped or the ending
 	// forged (F528).
 	if len(msg.Answers) > 0 && answerChain.open {
-		switch v.validateChainTerminal(ctx, msg, answerChain.terminal, chains, noCut) {
+		switch v.validateChainTerminal(ctx, msg, answerChain.terminal, false, chains, noCut) {
 		case ValidationBogus:
 			return ValidationBogus
 		case ValidationInsecure:
@@ -1052,6 +1041,91 @@ func (v *Validator) validateMessage(ctx context.Context, msg *protocol.Message, 
 		return ValidationInsecure
 	}
 	return ValidationSecure
+}
+
+// validateOtherZoneRRSet validates an Answer RRset reached through a
+// CNAME/DNAME with the chain of its own zone: target is its RRSIG signer, or
+// the owner of an unsigned RRset. Insecure means that the RRset cannot be
+// authenticated, legitimately. With lenient set that includes a failure to
+// fetch the zone's DS or DNSKEY records.
+func (v *Validator) validateOtherZoneRRSet(ctx context.Context, msg *protocol.Message, rrSet []*protocol.ResourceRecord, rrsigs []*protocol.RDataRRSIG, target string, lenient bool, chains map[string]chainResult, noCut map[string]bool, denials map[*chainLink][]*protocol.ResourceRecord) ValidationResult {
+	owner := rrSet[0].Name.String()
+	other := v.chainFor(ctx, target, chains)
+	switch {
+	case lenient && other.fetchFailed():
+		return ValidationInsecure
+	case other.err != nil:
+		return ValidationBogus
+	case other.insecure:
+		// Proven unsigned zone: the RRset cannot be authenticated, so the
+		// message as a whole is not Secure.
+		return ValidationInsecure
+	case len(rrsigs) == 0 || len(other.chain) == 0:
+		// The owner's zone is signed, yet the RRset carries no signature:
+		// stripped-RRSIG downgrade.
+		return ValidationBogus
+	}
+	otherLink := other.chain[len(other.chain)-1]
+	validated, ok := v.anyRRSIGValidates(rrSet, rrsigs, otherLink.dnsKeys)
+	if !ok || apexTypeBelowSigner(rrSet[0].Type, owner, otherLink.zone) {
+		return ValidationBogus
+	}
+	if !v.noZoneCutBelowSigner(ctx, other.chain, owner, validated.Labels, noCut) {
+		return ValidationBogus
+	}
+	if int(validated.Labels) < rrsigOwnerLabels(rrSet[0].Name) {
+		proven, optOut := v.wildcardExpansionProof(msg, owner, validated.Labels, rrSet[0].Type, other.chain, denials)
+		if !proven {
+			return ValidationBogus
+		}
+		if optOut {
+			return ValidationInsecure // RFC 5155 §9.2 (F523)
+		}
+	}
+	return ValidationSecure
+}
+
+// validateInsecureAlias checks the rest of an answer whose query name lies in
+// a proven-unsigned zone. An alias there may lead into a signed zone, and what
+// that zone is claimed to hold must still be authentic: a forged or stripped
+// target is Bogus (RFC 4035 §5, F1316). The result is never Secure, because
+// the alias itself is not authenticated. A failure to fetch the other zone's
+// DS or DNSKEY records leaves the answer Insecure, as it was.
+func (v *Validator) validateInsecureAlias(ctx context.Context, msg *protocol.Message, queryName string) ValidationResult {
+	answerChain := walkAnswerChain(msg, queryName)
+	var others [][]*protocol.ResourceRecord
+	for _, rrSet := range groupRecordsByRRSet(msg.Answers) {
+		if len(rrSet) == 0 || rrSet[0].Type == protocol.TypeRRSIG || answerChain.isSynthesizedCNAME(rrSet) ||
+			sameDNSName(rrSet[0].Name.String(), queryName) {
+			continue
+		}
+		others = append(others, rrSet)
+	}
+	if len(others) > maxRRsetsValidated {
+		return ValidationBogus
+	}
+	chains := map[string]chainResult{}
+	noCut := map[string]bool{}
+	denials := map[*chainLink][]*protocol.ResourceRecord{}
+	for _, rrSet := range others {
+		owner := rrSet[0].Name.String()
+		rrsigs := v.findRRSIGs(msg.Answers, owner, rrSet[0].Type)
+		target := owner
+		for _, rrsig := range rrsigs {
+			if rrsig.SignerName != nil && inBailiwick(owner, rrsig.SignerNameString()) {
+				target = rrsig.SignerNameString()
+				break
+			}
+		}
+		if v.validateOtherZoneRRSet(ctx, msg, rrSet, rrsigs, target, true, chains, noCut, denials) == ValidationBogus {
+			return ValidationBogus
+		}
+	}
+	if len(msg.Answers) > 0 && answerChain.open && !sameDNSName(answerChain.terminal, queryName) &&
+		v.validateChainTerminal(ctx, msg, answerChain.terminal, true, chains, noCut) == ValidationBogus {
+		return ValidationBogus
+	}
+	return ValidationInsecure
 }
 
 // apexTypeBelowSigner reports whether a signed RRset of rrtype owned by owner
@@ -2423,6 +2497,18 @@ func (v *Validator) fetchDS(ctx context.Context, zone string) ([]*protocol.Resou
 	}
 	if msg != nil && msg.Header.Flags.RCODE == protocol.RcodeServerFailure {
 		msg.Release()
+		// A forwarder also fails the query when zone is an alias whose target
+		// it cannot resolve. The alias itself then shows that zone is no zone
+		// cut (classifyDSDenial checks its signature; F1318).
+		alias, aliasErr := v.resolver.Query(ctx, zone, protocol.TypeCNAME)
+		if aliasErr == nil && alias != nil {
+			for _, rr := range alias.Answers {
+				if rr != nil && rr.Type == protocol.TypeCNAME && rr.Name != nil && sameDNSName(rr.Name.String(), zone) {
+					return nil, alias, nil
+				}
+			}
+			alias.Release()
+		}
 		return nil, nil, fmt.Errorf("DS query for %s failed upstream (SERVFAIL)", zone)
 	}
 

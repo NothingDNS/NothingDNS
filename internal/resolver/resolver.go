@@ -246,11 +246,27 @@ type delegation struct {
 // Uses singleflight to deduplicate concurrent identical queries, preventing
 // cold-cache thundering herd (VULN-069).
 func (r *Resolver) Resolve(ctx context.Context, name string, qtype uint16) (*protocol.Message, error) {
-	key := fmt.Sprintf("%s:%d", strings.ToLower(strings.TrimSuffix(name, ".")), qtype)
+	return r.resolveShared(ctx, name, qtype, 0)
+}
+
+// ResolveAtName is Resolve without following a CNAME or DNAME at name: the
+// reply then holds the alias alone. The DNSSEC validator asks this way for DS
+// and DNSKEY records: an alias is its answer (the name is no zone cut), and
+// one that leads to an unreachable name or in a loop must not fail the signed
+// names beside and below it (F1318).
+func (r *Resolver) ResolveAtName(ctx context.Context, name string, qtype uint16) (*protocol.Message, error) {
+	return r.resolveShared(ctx, name, qtype, noAliasChase)
+}
+
+// noAliasChase is the cnameDepth of a resolution that ends at an alias.
+const noAliasChase = -1
+
+func (r *Resolver) resolveShared(ctx context.Context, name string, qtype uint16, cnameDepth int) (*protocol.Message, error) {
+	key := fmt.Sprintf("%s:%d:%d", strings.ToLower(strings.TrimSuffix(name, ".")), qtype, cnameDepth)
 	msg, err, _ := r.sfGroup.Do(key, func() (*protocol.Message, error) {
 		// F257: one glueless-NS lookup budget per client query, shared by
 		// every nested NS-address resolution it triggers.
-		return r.resolve(withGluelessBudget(ctx), name, qtype, 0)
+		return r.resolve(withGluelessBudget(ctx), name, qtype, cnameDepth)
 	})
 	if err != nil || msg == nil {
 		return msg, err
@@ -401,12 +417,13 @@ func (r *Resolver) resolve(ctx context.Context, name string, qtype uint16, cname
 	// Track the known zone cut for QNAME minimization (RFC 7816).
 	// Starts at "." (root) and narrows as we follow referrals.
 	currentZoneCut := "."
+	minimise, minimised := r.config.QnameMinimization, 0
 
 	for depth := 0; depth < r.config.MaxDepth; depth++ {
 		// Determine query name and type for this iteration.
 		qName := name
 		qTypeToSend := qtype
-		if r.config.QnameMinimization {
+		if minimise && minimised < maxMinimisedQueries {
 			minName := minimizedName(name, currentZoneCut)
 			if !isMinimizedTarget(minName, name) {
 				// We haven't reached the target zone yet — query for
@@ -414,6 +431,7 @@ func (r *Resolver) resolve(ctx context.Context, name string, qtype uint16, cname
 				// delegation without revealing the full query name.
 				qName = minName
 				qTypeToSend = protocol.TypeNS
+				minimised++
 			}
 		}
 
@@ -433,6 +451,13 @@ func (r *Resolver) resolve(ctx context.Context, name string, qtype uint16, cname
 		// Mark it lame and try the delegation's next server; never accept
 		// or cache its answer. SERVFAIL once every server is lame.
 		if isLameResponse(resp) {
+			// Some servers fail an NS query for a name that is no zone cut,
+			// yet answer for the names below it: ask for the full name before
+			// giving them up (RFC 9156 §3, F1320).
+			if qName != name {
+				minimise = false
+				continue
+			}
 			if !markLame(deleg) {
 				return servfail(name, qtype), nil
 			}
@@ -442,7 +467,10 @@ func (r *Resolver) resolve(ctx context.Context, name string, qtype uint16, cname
 		// If we sent a minimized NS query and got an answer (not a
 		// referral), it means the server is authoritative for that
 		// zone. Cache the NS records and re-query with the full name + original type.
-		if r.config.QnameMinimization && qTypeToSend == protocol.TypeNS && qName != name {
+		if qName != name {
+			if isAnswer(resp) || isNODATA(resp) {
+				depth-- // no delegation followed; maxMinimisedQueries bounds these (F1319)
+			}
 			if isAnswer(resp) {
 				// Cache the response - it contains valid NS records for this zone
 				r.cacheResponse(qName, protocol.TypeNS, resp, currentZoneCut)
@@ -538,16 +566,24 @@ func (r *Resolver) resolve(ctx context.Context, name string, qtype uint16, cname
 	return servfail(name, qtype), nil
 }
 
+// maxMinimisedQueries bounds the minimised queries of one resolution; after
+// them the full name is sent (RFC 9156 §2.3, MAX_MINIMISE_COUNT). A name with
+// many labels, such as an IPv6 reverse name, is then still resolved.
+const maxMinimisedQueries = 10
+
 // chaseAlias follows a DNAME (RFC 6672) or CNAME (RFC 1034 §4.3.2) that resp
 // carries for the query name and assembles the client answer: the alias
 // records (with their RRSIGs) prepended to the target's answer, under the
 // TARGET's rcode, Authority and Additional sections — the rcode of the last
 // name in the chain and its SOA/NSEC/NSEC3 denial proof (RFC 2308 §2.1,
 // RFC 6604, RFC 4035 §3.1.3). chased is false when resp needs no chasing
-// (qtype CNAME/DNAME, no alias at the query name); resp is then untouched.
+// (qtype CNAME, no alias at the query name, noAliasChase); resp is then untouched.
 // When chased, resp is consumed (released or reused) and must not be used.
 func (r *Resolver) chaseAlias(ctx context.Context, name string, qtype uint16, cnameDepth int, resp *protocol.Message) (*protocol.Message, bool, error) {
-	if qtype == protocol.TypeCNAME || qtype == protocol.TypeDNAME || len(resp.Answers) == 0 {
+	// Only a CNAME query ends at a CNAME (RFC 1034 §3.6.2). A DNAME query is
+	// answered by a DNAME at the name itself, which neither lookup below
+	// takes for an alias, and follows an alias otherwise (F1314).
+	if qtype == protocol.TypeCNAME || cnameDepth == noAliasChase || len(resp.Answers) == 0 {
 		return nil, false, nil
 	}
 
@@ -630,6 +666,9 @@ func (r *Resolver) chaseAlias(ctx context.Context, name string, qtype uint16, cn
 	// record (and RRSIG) once per in-zone hop; RFC 2181 §5 forbids
 	// duplicate RRs in an RRset.
 	target.Answers = dedupeRRs(merged)
+	if proof := wildcardAliasProof(resp); len(proof) > 0 {
+		target.Authorities = dedupeRRs(append(target.Authorities, proof...))
+	}
 	// The target's answer belongs to the original client's question.
 	target.Header.ID = resp.Header.ID
 	target.Questions = nil
@@ -640,6 +679,46 @@ func (r *Resolver) chaseAlias(ctx context.Context, name string, qtype uint16, cn
 		}
 	}
 	return target, true, nil
+}
+
+// wildcardAliasProof returns the NSEC/NSEC3 records (and their RRSIGs) of a
+// reply whose alias was expanded from a wildcard, and nothing otherwise. They
+// prove that the query name itself does not exist, without which a validator
+// must reject the expansion (RFC 4035 §3.1.3.3, §5.3.4); the target's
+// Authority section cannot replace them (F1315).
+func wildcardAliasProof(resp *protocol.Message) []*protocol.ResourceRecord {
+	expanded := false
+	for _, rr := range resp.Answers {
+		if rr == nil || rr.Name == nil || rr.Type != protocol.TypeRRSIG {
+			continue
+		}
+		sig, ok := rr.Data.(*protocol.RDataRRSIG)
+		if !ok || sig == nil {
+			continue
+		}
+		names := rr.Name.LabelsSlice()
+		if len(names) > 0 && names[0] == "*" {
+			names = names[1:] // RFC 4034 §3.1.3
+		}
+		if int(sig.Labels) < len(names) {
+			expanded = true
+			break
+		}
+	}
+	if !expanded {
+		return nil
+	}
+	var proof []*protocol.ResourceRecord
+	for _, rr := range resp.Authorities {
+		if rr == nil || rr.Name == nil {
+			continue
+		}
+		if rr.Type == protocol.TypeNSEC || rr.Type == protocol.TypeNSEC3 ||
+			isRRSIGCovering(rr, protocol.TypeNSEC, rr.Name) || isRRSIGCovering(rr, protocol.TypeNSEC3, rr.Name) {
+			proof = append(proof, rr)
+		}
+	}
+	return proof
 }
 
 // dedupeRRs removes exact duplicate records (same owner name compared

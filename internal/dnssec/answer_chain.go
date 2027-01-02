@@ -155,10 +155,18 @@ func walkAnswerChain(msg *protocol.Message, queryName string) answerChain {
 }
 
 // denialSigner returns the deepest RRSIG signer, at or above name, of an
-// Authority SOA/NSEC/NSEC3 RRset: the zone claiming to deny name.
+// Authority SOA/NSEC/NSEC3 RRset: the zone claiming to deny name. It returns
+// "" when the section has an unsigned SOA of a deeper zone: the denial is then
+// that zone's, and the signed records prove the wildcard expansion of an alias
+// in a zone above it (F1315).
 func denialSigner(msg *protocol.Message, name string) string {
-	best := ""
+	best, soa := "", ""
 	for _, rr := range msg.Authorities {
+		if rr != nil && rr.Name != nil && rr.Type == protocol.TypeSOA {
+			if owner := canonicalZone(rr.Name.String()); inBailiwick(name, owner) && len(owner) > len(soa) {
+				soa = owner
+			}
+		}
 		if rr == nil || rr.Type != protocol.TypeRRSIG {
 			continue
 		}
@@ -176,6 +184,9 @@ func denialSigner(msg *protocol.Message, name string) string {
 			best = signer
 		}
 	}
+	if len(soa) > len(best) {
+		return ""
+	}
 	return best
 }
 
@@ -185,8 +196,9 @@ func denialSigner(msg *protocol.Message, name string) string {
 // denial of terminal's own zone, validated through that zone's chain (charged
 // to the response budget via chainFor). A signed zone without such a proof is
 // a stripped answer or a forged negative ending: Bogus. A proven-unsigned
-// zone, or an Opt-Out proof, is Insecure.
-func (v *Validator) validateChainTerminal(ctx context.Context, msg *protocol.Message, terminal string, chains map[string]chainResult, noCut map[string]bool) ValidationResult {
+// zone, or an Opt-Out proof, is Insecure, and with lenient set also a zone whose
+// DS or DNSKEY records cannot be fetched.
+func (v *Validator) validateChainTerminal(ctx context.Context, msg *protocol.Message, terminal string, lenient bool, chains map[string]chainResult, noCut map[string]bool) ValidationResult {
 	signer := denialSigner(msg, terminal)
 	target := signer
 	if target == "" {
@@ -194,6 +206,8 @@ func (v *Validator) validateChainTerminal(ctx context.Context, msg *protocol.Mes
 	}
 	c := v.chainFor(ctx, target, chains)
 	switch {
+	case lenient && c.fetchFailed():
+		return ValidationInsecure
 	case c.err != nil:
 		return ValidationBogus
 	case c.insecure:

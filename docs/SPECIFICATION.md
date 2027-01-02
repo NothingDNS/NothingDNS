@@ -331,7 +331,7 @@ slave_zones:
 #### 5.1.1 Full Recursive (Iterative from Root)
 - Embedded root hints (root-servers.net A/AAAA records)
 - Iterative resolution: root → TLD → authoritative
-- QNAME minimization (RFC 7816) — send minimal labels per hop
+- QNAME minimization (RFC 7816, RFC 9156) — send minimal labels per hop; at most 10 minimised queries per name, then the full name, which is also sent when a server fails a minimised query
 - Glue record handling
 - A nameserver that has not answered after a tenth of `resolution.timeout` (at least 200 ms) is joined by the next one of the zone; the first good answer is used
 - CNAME chain following

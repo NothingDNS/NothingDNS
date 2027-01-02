@@ -44,7 +44,7 @@ func (d *dnssecResolverAdapter) SetIterative(r *resolver.Resolver) {
 // Query implements dnssec.Resolver interface
 func (d *dnssecResolverAdapter) Query(ctx context.Context, name string, qtype uint16) (*protocol.Message, error) {
 	if iterative := d.iterative.Load(); iterative != nil {
-		return iterative.Resolve(ctx, name, qtype)
+		return iterative.ResolveAtName(ctx, name, qtype)
 	}
 	if d.upstream == nil {
 		return nil, fmt.Errorf("dnssec fetch: no upstream or iterative resolver configured")

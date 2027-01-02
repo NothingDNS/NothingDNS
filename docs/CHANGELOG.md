@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A query for the CNAME record of a name below a DNAME was answered with NXDOMAIN** if the target of the DNAME has no such name, although the answer contains the CNAME. It is NOERROR now, as from BIND.
+- **IPv6 reverse names and other long names were not resolved** (SERVFAIL) with `resolution.recursive` and the default settings: each query sent for query name minimisation counted towards `max_depth` (10). Such queries no longer count, at most 10 are sent per name, and the full name follows (RFC 9156).
+- **Names behind a server that fails a minimised query were not resolved**: the server is now asked for the full name before it is given up.
+- **A signed wildcard CNAME got SERVFAIL** with `resolution.recursive` and DNSSEC validation: the proof that belongs to it was lost when the CNAME was followed.
+- **Signed names below an alias got SERVFAIL if the target of the alias could not be resolved**, such as `_acme-challenge.www` while `www` points to a name that is gone.
+- **Existing names were denied from the NSEC cache** in signed zones: a name without records of its own but with names below it got NXDOMAIN instead of an empty answer, and the DS record of a signed zone was reported as missing.
+- **A forged or unsigned record of a signed zone was accepted if an alias in an unsigned zone led to it.** Such an answer is SERVFAIL now. It was never marked as validated.
+- A query for a DNAME record now follows a CNAME like a query for any other type.
 
 ## [1.6.9] — 2027-01-01
 
